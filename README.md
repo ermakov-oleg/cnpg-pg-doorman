@@ -447,7 +447,8 @@ PodMonitor CNPG creates for the cluster scrapes only the postgres container —
 add a separate scrape config for the pooler, e.g.
 [examples/podmonitor-example.yaml](examples/podmonitor-example.yaml).
 
-The wrapper exposes its own metrics on the health port `8081` (`/metrics`):
+The wrapper exposes its own metrics on the health port `8081` (`/metrics`,
+container port `pgd-wrapper`, scraped by the same example):
 `pg_doorman_wrapper_reloads_total{result}`, `pg_doorman_wrapper_process_restarts_total`
 and `pg_doorman_wrapper_config_stale`. Rendering state is reported on the
 `PgDoorman` resource itself: the `Rendered` condition, `status.observedGeneration`
@@ -529,6 +530,10 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `enabled` | `true`  | Enable Prometheus metrics export |
 
 > The metrics port is controlled by the `metricsPort` plugin parameter (default `9127`), not by the CRD.
+
+## Before production
+
+[docs/rehearsal.md](docs/rehearsal.md) is an exercise for a disposable cluster: check logins and writes, measure latency under load and a reconnect burst, move a part of the traffic to the pooler and back.
 
 ## Upgrading the plugin
 

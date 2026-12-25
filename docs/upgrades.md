@@ -30,7 +30,11 @@ sidecarImage:
   tag: v0.5.0
 ```
 
-1. **Upgrade the plugin** to the new chart version and leave `sidecarImage.tag` as it is. No PostgreSQL pod is replaced.
+1. **Upgrade the plugin**: update the CRD, then upgrade to the new chart version and leave `sidecarImage.tag` as it is. No PostgreSQL pod is replaced. Helm installs the CRD only once and never updates it:
+
+   ```bash
+   helm show crds oci://ghcr.io/ermakov-oleg/charts/cnpg-pg-doorman --version <new version> | kubectl apply --server-side --force-conflicts -f -
+   ```
 
 2. **Try the new sidecar** in the clusters you choose. CNPG replaces only their pods:
 
@@ -56,7 +60,7 @@ CNPG starts the update of all remaining clusters at the same time. To spread it,
 
 While the versions differ, do not use `PgDoorman` fields that are new in the plugin release: a pooler that starts with the older sidecar may reject them. Turn `inPlaceUpgrades` off for a staged upgrade. With it the new pg_doorman arrives in running sidecars together with the plugin.
 
-`manifest.yaml` always sets the sidecar image of its release as the default, so use the chart for a staged upgrade.
+`manifest.yaml` contains the CRD and always sets the sidecar image of its release as the default, so use the chart for a staged upgrade.
 
 ### Releases that change the container
 
@@ -74,3 +78,5 @@ A pod that is created for another reason, such as a node drain, gets the new con
 - **A cluster from step 2:** remove the `sidecarImage` parameter. The cluster returns to the default version.
 - **One cluster after step 3:** set its `sidecarImage` parameter to the previous version.
 - **All clusters:** set `sidecarImage.tag` back to the previous version. Roll back the plugin itself only after that.
+
+Save the `PgDoorman` resources before you apply an older CRD (`kubectl get pgdoorman -A -o yaml`): Kubernetes drops the fields that the older CRD does not know when a resource is written the next time. Apply the CRD after the older plugin, and never delete the CRD, because that deletes all `PgDoorman` resources.
