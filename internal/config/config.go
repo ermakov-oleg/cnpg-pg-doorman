@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -36,6 +37,9 @@ const (
 
 	ParamInPlaceUpgrades = "inPlaceUpgrades"
 
+	// ParamSidecarImage overrides the plugin-wide SIDECAR_IMAGE for one cluster.
+	ParamSidecarImage = "sidecarImage"
+
 	ParamSidecarCPURequest    = "sidecarCpuRequest"
 	ParamSidecarMemoryRequest = "sidecarMemoryRequest"
 	ParamSidecarCPULimit      = "sidecarCpuLimit"
@@ -44,6 +48,12 @@ const (
 	// ResourceNone unsets a defaulted resource value (e.g. no memory limit).
 	ResourceNone = "none"
 )
+
+// imageReference accepts [registry[:port]/]name[:tag][@sha256:digest]. It is a
+// typo guard: a bad reference would leave a replaced pod in InvalidImageName.
+var imageReference = regexp.MustCompile(
+	`^[a-zA-Z0-9][a-zA-Z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*` +
+		`(:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 
 type PluginConfiguration struct {
 	Enabled      bool
@@ -96,6 +106,14 @@ func NewFromCluster(cluster *cnpgv1.Cluster) *PluginConfiguration {
 		}
 		if v, ok := plugin.Parameters[ParamLogLevel]; ok {
 			cfg.LogLevel = v
+		}
+		if v, ok := plugin.Parameters[ParamSidecarImage]; ok {
+			if imageReference.MatchString(v) {
+				cfg.SidecarImage = v
+			} else {
+				cfg.ParseErrors = append(cfg.ParseErrors,
+					fmt.Sprintf("%s: invalid image reference %q", ParamSidecarImage, v))
+			}
 		}
 		if v, ok := plugin.Parameters[ParamInPlaceUpgrades]; ok {
 			if enabled, err := strconv.ParseBool(v); err == nil {

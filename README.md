@@ -400,6 +400,7 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `sidecarCpuLimit`      | —       | Sidecar CPU limit (unset by default: a hard CPU cap throttles pooled traffic) |
 | `sidecarMemoryLimit`   | `512Mi` | Sidecar memory limit; `none` removes it. See [Sidecar memory](#sidecar-memory) |
 | `logLevel`             | `info`  | Log level of pg_doorman and the wrapper (`error`/`warn`/`info`/`debug`/`trace`) |
+| `sidecarImage`         | `sidecarImage` of the chart | Sidecar image of this cluster, for a [staged upgrade or a rollback](docs/upgrades.md) |
 | `inPlaceUpgrades`      | `false` | Upgrade the pg_doorman binary of running sidecars without a pod restart |
 
 ### PgDoorman CRD
@@ -457,6 +458,10 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `enabled` | `true`  | Enable Prometheus metrics export |
 
 > The metrics port is controlled by the `metricsPort` plugin parameter (default `9127`), not by the CRD.
+
+## Upgrading the plugin
+
+A new sidecar image replaces the PostgreSQL pods of every cluster that uses the plugin. By default it comes with every plugin upgrade; set `sidecarImage.tag` in the chart values to keep it separate. [docs/upgrades.md](docs/upgrades.md) describes how to try a new sidecar in one cluster first, which versions work together and how to roll back.
 
 ## In-place pg_doorman upgrades
 
