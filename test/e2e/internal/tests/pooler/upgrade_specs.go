@@ -3,6 +3,7 @@
 package pooler
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -259,17 +260,36 @@ var _ = Describe("in-place binary upgrade", Ordered, Serial, Label("operations")
 		restartsBefore := initContainerRestartCount(&podBefore, "pg-doorman")
 		shaBefore := runtimeBinarySHA(ctx, clientset, restConfig, ns.Name, podName)
 
+		By("keeping a TLS client busy during the upgrade")
+		clientCtx, stopClient := context.WithTimeout(ctx, 10*time.Minute)
+		defer stopClient()
+		clientDone := make(chan string, 1)
+		go func() {
+			defer GinkgoRecover()
+			script := fmt.Sprintf("while echo 'SELECT 1;'; do sleep 1; done | "+
+				"PGPASSWORD='%s' psql 'host=127.0.0.1 port=6432 user=app dbname=app sslmode=require' -qtA 2>&1 >/dev/null", password)
+			stdout, _, _ := command.ExecuteInContainer(clientCtx, clientset, restConfig,
+				command.ContainerLocator{NamespaceName: ns.Name, PodName: podName, ContainerName: "postgres"},
+				nil, []string{"sh", "-c", script})
+			clientDone <- stdout
+		}()
+
 		setPluginImage(ctx, cl, pluginImageNext)
 
-		By("waiting for the wrapper to trigger and complete the handover")
+		By("waiting for the wrapper to install the binary and restart pg_doorman")
 		Eventually(func() string {
 			return getWrapperLogs(ctx, clientset, ns.Name, podName)
 		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(
 			And(
-				ContainSubstring("in-place binary upgrade triggered"),
-				ContainSubstring("binary upgrade completed, adopted new pg_doorman"),
+				ContainSubstring("new pg_doorman binary installed"),
+				ContainSubstring("pg_doorman stopped for a planned restart"),
 			),
 		)
+
+		By("verifying the client was disconnected and does not hang")
+		var clientError string
+		Eventually(clientDone).WithTimeout(30 * time.Second).Should(Receive(&clientError))
+		Expect(clientError).To(ContainSubstring("connection to server was lost"))
 
 		By("verifying the pod was neither replaced nor restarted")
 		var podAfter corev1.Pod

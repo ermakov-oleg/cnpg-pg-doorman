@@ -73,15 +73,10 @@ func TestRunWithRestartKillsProcessIgnoringSigterm(t *testing.T) {
 	script := writeScript(t, dir,
 		"#!/bin/sh\ntouch "+ready+"\ntrap '' TERM\nwhile :; do sleep 0.05; done\n")
 
-	configPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("general:\n  shutdown_timeout: 100ms\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	p := NewProcess(configPath, logger)
+	p := NewProcess(filepath.Join(dir, "config.yaml"), logger)
 	p.binary = script
-	p.waitMargin = 200 * time.Millisecond
+	p.waitDelay = 200 * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -132,39 +127,7 @@ func TestSignalsGoToTrackedPid(t *testing.T) {
 		t.Fatalf("Restart: %v", err)
 	}
 	if err := p.Wait(); err != nil {
-		t.Fatalf("Wait after graceful SIGTERM: %v", err)
-	}
-}
-
-func TestWaitDelay(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	tests := []struct {
-		name   string
-		config string
-		want   time.Duration
-	}{
-		{"from config shutdown_timeout", "general:\n  shutdown_timeout: 30s\n", 30*time.Second + 5*time.Second},
-		{"config without shutdown_timeout", "general:\n  port: 6432\n", 10*time.Second + 5*time.Second},
-		{"invalid duration", "general:\n  shutdown_timeout: nonsense\n", 10*time.Second + 5*time.Second},
-		{"missing config file", "", 10*time.Second + 5*time.Second},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configPath := filepath.Join(t.TempDir(), "config.yaml")
-			if tt.config != "" {
-				if err := os.WriteFile(configPath, []byte(tt.config), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			p := NewProcess(configPath, logger)
-
-			if got := p.waitDelay(); got != tt.want {
-				t.Fatalf("waitDelay() = %s, want %s", got, tt.want)
-			}
-		})
+		t.Fatalf("Wait after SIGTERM: %v", err)
 	}
 }
 

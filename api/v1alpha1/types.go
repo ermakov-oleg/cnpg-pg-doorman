@@ -134,13 +134,6 @@ type GeneralSpec struct {
 	// +optional
 	ServerLifetime string `json:"serverLifetime,omitempty"`
 
-	// ShutdownTimeout is the graceful shutdown timeout (default: "10s").
-	// A plain number is milliseconds; suffixes ms/s/m/h/d are supported.
-	// +kubebuilder:validation:Pattern=`^[0-9]+(ms|s|m|h|d)?$`
-	// +kubebuilder:default="10s"
-	// +optional
-	ShutdownTimeout string `json:"shutdownTimeout,omitempty"`
-
 	// TLSMode controls TLS of client connections (default: "allow").
 	// "allow" accepts clients with and without TLS, "require" rejects clients
 	// that do not use TLS.

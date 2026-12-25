@@ -18,8 +18,7 @@ const (
 	ConvertedTLSKeyPath = "/tmp/pg_doorman-tls.key"
 	// RuntimeBinaryDir holds the pg_doorman binary the wrapper actually runs.
 	// It lives on the tmpfs scratch volume: the root filesystem is read-only,
-	// and the upstream binary upgrade re-executes argv[0], so the path must be
-	// replaceable at runtime.
+	// and an in-place upgrade replaces the binary at runtime.
 	RuntimeBinaryDir = "/tmp/bin"
 	// RuntimeBinaryPath is argv[0] of the supervised pg_doorman process.
 	RuntimeBinaryPath = RuntimeBinaryDir + "/pg_doorman"

@@ -9,33 +9,26 @@ import (
 	"time"
 )
 
-// Upgrader triggers the in-place pg_doorman binary upgrade and reports whether
-// a previously triggered one is still running.
-type Upgrader interface {
-	Upgrade() error
-	UpgradeInFlight() bool
-}
-
 // binaryCandidateSuffix keeps the not-yet-validated download away from the
 // live binary path.
 const binaryCandidateSuffix = ".next"
 
 // BinaryWatcher polls the mounted binary.json and performs the in-place
 // upgrade: download, digest check, config validation with the new binary,
-// atomic swap of argv[0], then the handover signal.
+// atomic swap, then a restart of pg_doorman, which closes the client sessions.
 type BinaryWatcher struct {
 	specPath    string
 	runtimePath string
 	configPath  string
 	arch        string
 	syncer      *BinarySyncer
-	process     Upgrader
+	process     Restarter
 	testConfig  ConfigTester
 	logger      *slog.Logger
 	lastSpec    []byte
 }
 
-func NewBinaryWatcher(specPath string, syncer *BinarySyncer, process Upgrader, logger *slog.Logger) *BinaryWatcher {
+func NewBinaryWatcher(specPath string, syncer *BinarySyncer, process Restarter, logger *slog.Logger) *BinaryWatcher {
 	return &BinaryWatcher{
 		specPath:    specPath,
 		runtimePath: RuntimeBinaryPath,
@@ -97,13 +90,6 @@ func (w *BinaryWatcher) check(ctx context.Context) {
 	}
 
 	BinaryStale.Set(1)
-	if w.process.UpgradeInFlight() {
-		// lastSpec is left alone so the next tick retries: swapping argv[0] now
-		// would hand the in-flight successor a binary validated for nothing.
-		w.logger.Info("binary upgrade already in flight, deferring")
-		return
-	}
-
 	candidate := w.runtimePath + binaryCandidateSuffix
 	if err := w.syncer.Download(ctx, spec, desired, candidate); err != nil {
 		w.logger.Error("binary download failed, will retry", "error", err)
@@ -116,21 +102,22 @@ func (w *BinaryWatcher) check(ctx context.Context) {
 	}
 	if err := tester(ctx, w.configPath); err != nil {
 		w.logger.Error("new binary rejected the current config, keeping current binary", "error", err)
+		BinaryUpgradesTotal.WithLabelValues("failure").Inc()
 		_ = os.Remove(candidate)
 		return
 	}
 
-	// The swap must precede the handover signal: the upstream upgrade validates
-	// and re-executes argv[0], which has to be the new binary already.
 	if err := os.Rename(candidate, w.runtimePath); err != nil {
 		w.logger.Error("failed to install new binary", "error", err)
 		return
 	}
-	if err := w.process.Upgrade(); err != nil {
-		w.logger.Error("failed to trigger binary upgrade", "error", err)
-		return
+	// Restart fails only when pg_doorman is not running: its next start uses the
+	// new binary anyway.
+	if err := w.process.Restart(); err != nil {
+		w.logger.Warn("pg_doorman was not running during the binary upgrade", "error", err)
 	}
+	BinaryUpgradesTotal.WithLabelValues("success").Inc()
 	w.lastSpec = data
 	BinaryStale.Set(0)
-	w.logger.Info("in-place binary upgrade triggered", "sha256", desired)
+	w.logger.Info("new pg_doorman binary installed, restarting pg_doorman", "sha256", desired)
 }

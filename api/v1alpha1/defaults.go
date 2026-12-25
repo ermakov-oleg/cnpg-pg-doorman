@@ -11,14 +11,13 @@ const (
 	DefaultAuthQueryDatabase = "postgres"
 	DefaultAuthQueryPoolSize = 2
 
-	DefaultMaxConnections  = 2000
-	DefaultWorkerThreads   = 4
-	DefaultConnectTimeout  = "3s"
-	DefaultIdleTimeout     = "5m"
-	DefaultServerLifetime  = "5m"
-	DefaultShutdownTimeout = "10s"
-	DefaultAdminUsername   = "admin"
-	DefaultTLSMode         = "allow"
+	DefaultMaxConnections = 2000
+	DefaultWorkerThreads  = 4
+	DefaultConnectTimeout = "3s"
+	DefaultIdleTimeout    = "5m"
+	DefaultServerLifetime = "5m"
+	DefaultAdminUsername  = "admin"
+	DefaultTLSMode        = "allow"
 )
 
 // ApplyDefaults fills in default values for unset fields.
@@ -42,9 +41,6 @@ func ApplyDefaults(spec *PgDoormanSpec) {
 	}
 	if g.ServerLifetime == "" {
 		g.ServerLifetime = DefaultServerLifetime
-	}
-	if g.ShutdownTimeout == "" {
-		g.ShutdownTimeout = DefaultShutdownTimeout
 	}
 	if g.TLSMode == "" {
 		g.TLSMode = DefaultTLSMode
