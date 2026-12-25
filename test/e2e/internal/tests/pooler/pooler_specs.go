@@ -237,6 +237,14 @@ var _ = Describe("pg_doorman pooler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stdout).To(ContainSubstring("app"))
 
+		By("verifying only the auth role may execute the auth function")
+		for role, want := range map[string]string{"doorman_auth": "t", "app": "f"} {
+			stdout, _, err = psqlViaPooler(ctx, clientset, restConfig, ns.Name, podName, password, "app", "app",
+				fmt.Sprintf("SELECT has_function_privilege($$%s$$, $$public.doorman_auth_query(text)$$, $$EXECUTE$$)", role))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(stdout)).To(Equal(want), "EXECUTE privilege of role "+role)
+		}
+
 		By("verifying that each user sees their own data")
 		_, _, err = psqlViaPooler(ctx, clientset, restConfig, ns.Name, podName, password, "app", "app",
 			"CREATE TABLE IF NOT EXISTS test_auth (id serial, owner text DEFAULT current_user)")
