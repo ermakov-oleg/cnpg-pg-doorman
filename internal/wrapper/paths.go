@@ -7,10 +7,13 @@ const (
 	ConfigSourcePath = "/etc/pg-doorman-config/pg_doorman.yaml"
 	// RuntimeConfigPath is the validated working copy pg_doorman runs on.
 	RuntimeConfigPath = "/tmp/pg_doorman.yaml"
-	// TLSCertPath is the CNPG server certificate mounted into the sidecar.
-	TLSCertPath = "/etc/pg-doorman-tls/tls.crt"
+	// RawTLSCertPath is the CNPG server certificate mounted into the sidecar.
+	RawTLSCertPath = "/etc/pg-doorman-tls/tls.crt"
 	// RawTLSKeyPath is the mounted private key (SEC1 EC from CNPG).
 	RawTLSKeyPath = "/etc/pg-doorman-tls/tls.key"
+	// RuntimeTLSCertPath is the working copy of the certificate, replaced
+	// together with its key.
+	RuntimeTLSCertPath = "/tmp/pg_doorman-tls.crt"
 	// ConvertedTLSKeyPath is the PKCS#8 copy pg_doorman actually accepts.
 	ConvertedTLSKeyPath = "/tmp/pg_doorman-tls.key"
 	// RuntimeBinaryDir holds the pg_doorman binary the wrapper actually runs.

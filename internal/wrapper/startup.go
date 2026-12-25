@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"time"
 )
 
@@ -93,8 +92,8 @@ func prepareStart(
 ) ([]byte, error) {
 	// binary.json comes with the config: without it the sync would pick the
 	// image binary and hide the desired one.
-	if _, err := os.Stat(fw.sourcePath); err != nil {
-		return nil, fmt.Errorf("rendered config is not mounted: %w", err)
+	if _, err := fw.readSources(); err != nil {
+		return nil, fmt.Errorf("config or certificate is not mounted: %w", err)
 	}
 	seed, err := syncer.EnsureAtStartup(ctx)
 	if err != nil {

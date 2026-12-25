@@ -3,6 +3,8 @@
 package pooler
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"strings"
 	"time"
@@ -886,5 +888,72 @@ var _ = Describe("pg_doorman pooler", func() {
 		By("restoring the input Secret and waiting for the pooler on the new pod")
 		Expect(cl.Create(ctx, newPasswordSecret(ns.Name, secretName, clusterName, "second"))).To(Succeed())
 		expectPooler(replicaKey.Name)
+	})
+
+	// Test 18: verify-full through the pooler Service survives a certificate rotation
+	It("should serve verify-full clients and pick up a rotated certificate", func(ctx SpecContext) {
+		const clusterName, clientName = "test-tls", "tls-client"
+		createClusterAndWait(ctx, cl, ns, clusterName, "cr-tls")
+		podName := getPodName(ctx, cl, ns.Name, clusterName)
+
+		By("starting a client pod")
+		var pod corev1.Pod
+		Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: podName}, &pod)).To(Succeed())
+		image := ""
+		for _, c := range pod.Spec.Containers {
+			if c.Name == "postgres" {
+				image = c.Image
+			}
+		}
+		Expect(image).NotTo(BeEmpty())
+		Expect(cl.Create(ctx, newPsqlClientPod(ns.Name, clientName, clusterName, image))).To(Succeed())
+
+		expectVerifyFull := func() {
+			GinkgoHelper()
+			host := poolerServiceName(clusterName) + "." + ns.Name + ".svc"
+			Eventually(func(g Gomega) {
+				stdout, stderr, err := command.ExecuteInContainer(ctx, clientset, restConfig,
+					command.ContainerLocator{NamespaceName: ns.Name, PodName: clientName, ContainerName: "psql"},
+					nil, []string{"psql", "-h", host, "-U", "app", "-d", "app", "-tAc", "SELECT current_user"})
+				g.Expect(err).NotTo(HaveOccurred(), stderr)
+				g.Expect(strings.TrimSpace(stdout)).To(Equal("app"))
+			}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		servedSerial := func() (string, error) {
+			cert, err := command.PostgresServerCertificate(ctx, clientset, restConfig, ns.Name, podName, 6432)
+			if err != nil {
+				return "", err
+			}
+			return cert.SerialNumber.String(), nil
+		}
+		secretSerial := func(g Gomega) string {
+			var secret corev1.Secret
+			g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: clusterName + "-server"}, &secret)).To(Succeed())
+			block, _ := pem.Decode(secret.Data["tls.crt"])
+			g.Expect(block).NotTo(BeNil())
+			cert, err := x509.ParseCertificate(block.Bytes)
+			g.Expect(err).NotTo(HaveOccurred())
+			return cert.SerialNumber.String()
+		}
+
+		By("connecting with verify-full through the pooler Service")
+		expectVerifyFull()
+		oldSerial, err := servedSerial()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(oldSerial).To(Equal(secretSerial(Default)))
+
+		By("deleting the server certificate Secret: CNPG issues a new pair")
+		Expect(cl.Delete(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-server", Namespace: ns.Name},
+		})).To(Succeed())
+		var newSerial string
+		Eventually(func(g Gomega) {
+			newSerial = secretSerial(g)
+			g.Expect(newSerial).NotTo(Equal(oldSerial))
+		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+
+		By("waiting for the pooler to serve the new certificate")
+		Eventually(servedSerial).WithTimeout(4 * time.Minute).WithPolling(5 * time.Second).Should(Equal(newSerial))
+		expectVerifyFull()
 	})
 })

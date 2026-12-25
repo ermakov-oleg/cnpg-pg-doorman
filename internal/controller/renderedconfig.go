@@ -290,7 +290,7 @@ func (r *RenderedConfigReconciler) render(
 	passwords = configgen.EnsureAdminPassword(passwords, generatedAdmin)
 
 	data, err = configgen.Generate(spec, cfg.PoolerPort, cfg.MetricsPort, passwords, &configgen.TLSFiles{
-		Certificate: wrapper.TLSCertPath,
+		Certificate: wrapper.RuntimeTLSCertPath,
 		PrivateKey:  wrapper.ConvertedTLSKeyPath,
 	})
 	if err != nil {

@@ -36,7 +36,7 @@ The plugin consists of two components:
 - **Dynamic authentication** — reuses PostgreSQL password verification via `auth_query`
 - **Static user credentials** — passwords can be referenced from Kubernetes Secrets
 - **Transaction & session pool modes** — configurable per database pool
-- **Client TLS** — pg_doorman terminates TLS on the pooler port using the CNPG server certificate, so `sslmode=verify-full` clients work through the pooler
+- **Client TLS** — pg_doorman terminates TLS on the pooler port using the CNPG server certificate, so `sslmode=verify-full` clients work through the pooler Service
 - **Prometheus metrics** — built-in metrics endpoint for monitoring
 - **In-place binary upgrades** — opt-in upgrades of the pg_doorman binary without pod restarts, see [docs/in-place-upgrades.md](docs/in-place-upgrades.md)
 
@@ -233,6 +233,20 @@ pg_doorman listens on port `6432` inside each PostgreSQL pod. The standard CNPG 
 CNPG manages this Service through `spec.managed.services.additional`; the plugin does not create or change it. The name is yours to choose, but `targetPort` must match `poolerPort`. When you remove the plugin, remove the Service entry as well, otherwise it keeps pointing at a port nobody listens on.
 
 For in-pod communication (e.g. from application sidecars), connect to `localhost:6432`.
+
+> **TLS**: the certificate CNPG issues covers the names of its managed Services,
+> so `sslmode=verify-full` works with `<service>`, `<service>.<namespace>` and
+> `<service>.<namespace>.svc`. Clients verify it with `ca.crt` from the
+> `<cluster>-ca` Secret. For other names, such as an external load balancer, use
+> `spec.certificates.serverAltDNSNames`. A certificate of your own
+> (`spec.certificates.serverTLSSecret`) must contain every name clients use for
+> the pooler Service.
+
+> **Certificate rotation**: when the server certificate changes, the wrapper
+> checks the new certificate and key as a pair and gracefully restarts
+> pg_doorman, because pg_doorman reads them only at start. Client sessions are
+> closed and must reconnect. An unusable pair keeps the current one and sets
+> `pg_doorman_wrapper_config_stale` to `1`.
 
 > **Propagation latency**: configuration changes reach pods via the kubelet's
 > Secret volume sync, typically within ~1 minute.
