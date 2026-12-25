@@ -2,6 +2,7 @@ package wrapper
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -51,7 +52,10 @@ func TestRunWithRestartStopsGracefullyOnContextCancel(t *testing.T) {
 	cancel()
 
 	select {
-	case <-done:
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunWithRestart did not return after context cancel")
 	}
@@ -86,7 +90,10 @@ func TestRunWithRestartKillsProcessIgnoringSigterm(t *testing.T) {
 	cancel()
 
 	select {
-	case <-done:
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunWithRestart hung: process ignoring SIGTERM was never killed")
 	}
