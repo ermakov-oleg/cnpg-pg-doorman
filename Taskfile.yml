@@ -9,6 +9,7 @@ vars:
   PLUGIN_IMAGE: pg-doorman-plugin:testing
   PLUGIN_NEXT_IMAGE: pg-doorman-plugin:testing-next
   WRAPPER_IMAGE: pg-doorman-wrapper:testing
+  WRAPPER_NEXT_IMAGE: pg-doorman-wrapper:testing-next
   # renovate: datasource=github-releases depName=cert-manager/cert-manager
   CERT_MANAGER_VERSION: v1.21.1
   # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.*)$
@@ -50,9 +51,9 @@ tasks:
       - docker build --build-arg E2E_BINARY_MARKER=e2e-upgrade-marker -t {{.PLUGIN_NEXT_IMAGE}} -f Dockerfile .
 
   build-wrapper-image:
-    desc: Build wrapper sidecar Docker image
+    desc: Build wrapper sidecar Docker image (the second tag is for e2e rollout tests)
     cmds:
-      - docker build -t {{.WRAPPER_IMAGE}} -f Dockerfile.wrapper .
+      - docker build -t {{.WRAPPER_IMAGE}} -t {{.WRAPPER_NEXT_IMAGE}} -f Dockerfile.wrapper .
 
   build-images:
     desc: Build all Docker images
@@ -78,6 +79,7 @@ tasks:
       - kind load docker-image {{.PLUGIN_IMAGE}} --name {{.KIND_CLUSTER_NAME}}
       - kind load docker-image {{.PLUGIN_NEXT_IMAGE}} --name {{.KIND_CLUSTER_NAME}}
       - kind load docker-image {{.WRAPPER_IMAGE}} --name {{.KIND_CLUSTER_NAME}}
+      - kind load docker-image {{.WRAPPER_NEXT_IMAGE}} --name {{.KIND_CLUSTER_NAME}}
 
   install-cert-manager:
     desc: Install cert-manager into the cluster

@@ -245,6 +245,32 @@ func TestNewFromCluster_InvalidInPlaceUpgrades(t *testing.T) {
 	}
 }
 
+func TestNewFromCluster_SidecarImage(t *testing.T) {
+	t.Setenv("SIDECAR_IMAGE", "ghcr.io/example/wrapper:v2")
+	digest := "@sha256:" + strings.Repeat("a", 64)
+
+	if cfg := NewFromCluster(clusterWithParams(nil)); cfg.SidecarImage != "ghcr.io/example/wrapper:v2" {
+		t.Errorf("default image = %q, want the plugin-wide one", cfg.SidecarImage)
+	}
+	for _, image := range []string{
+		"wrapper:testing",
+		"ghcr.io/example/wrapper:v1",
+		"registry.local:5000/team/wrapper:v1" + digest,
+		"ghcr.io/example/wrapper" + digest,
+	} {
+		cfg := NewFromCluster(clusterWithParams(map[string]string{ParamSidecarImage: image}))
+		if cfg.SidecarImage != image || len(cfg.ParseErrors) != 0 {
+			t.Errorf("image %q: got %q, errors %v", image, cfg.SidecarImage, cfg.ParseErrors)
+		}
+	}
+	for _, image := range []string{"", " wrapper:v1", "wrapper:v1 ", "https://ghcr.io/wrapper", "wrapper:", "wrapper@sha256:abc"} {
+		cfg := NewFromCluster(clusterWithParams(map[string]string{ParamSidecarImage: image}))
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "invalid image reference") {
+			t.Errorf("image %q: expected an invalid image reference error, got %v", image, err)
+		}
+	}
+}
+
 func TestSetDefaults_OmitsInPlaceUpgrades(t *testing.T) {
 	// Absent means off: no need to materialize the flag into the cluster spec.
 	if _, ok := SetDefaults(nil)[ParamInPlaceUpgrades]; ok {
