@@ -19,4 +19,4 @@ It fails, and so blocks a release, on:
 - a known vulnerability in Go code that the binaries contain;
 - a HIGH or CRITICAL vulnerability in an image for which a fixed version exists.
 
-Fix it by updating the dependency or the base image. If that is not possible yet, for example because the pg_doorman image has no new release, and the vulnerable code is not reachable in the sidecar, add the CVE to `.trivyignore.yaml` with a `statement` and an `expired_at` date at most 30 days ahead. An entry that expires blocks the release again. `govulncheck` findings cannot be ignored.
+Fix it by updating the dependency or the base image. If that is not possible yet, and the vulnerable code is not reachable in the plugin or the sidecar, add the CVE to `.trivyignore.yaml` with a `statement` and an `expired_at` date at most 30 days ahead. An entry that expires blocks the release again. `govulncheck` findings cannot be ignored.
