@@ -13,12 +13,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
+	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/specs"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/wrapper"
 )
 
@@ -340,7 +342,7 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: crName}, &cr); err != nil {
 		t.Fatal(err)
 	}
-	cond := findCondition(cr.Status.Conditions, "Rendered")
+	cond := renderedCondition(cr.Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SecretNotAllowed" {
 		t.Fatalf("Rendered condition = %+v, want False/SecretNotAllowed", cond)
 	}
@@ -358,7 +360,7 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: crName}, &cr); err != nil {
 		t.Fatal(err)
 	}
-	cond = findCondition(cr.Status.Conditions, "Rendered")
+	cond = renderedCondition(cr.Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionTrue {
 		t.Fatalf("Rendered condition = %+v, want True", cond)
 	}
@@ -367,9 +369,9 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	}
 }
 
-func findCondition(conditions []metav1.Condition, condType string) *metav1.Condition {
+func renderedCondition(conditions []metav1.Condition) *metav1.Condition {
 	for i := range conditions {
-		if conditions[i].Type == condType {
+		if conditions[i].Type == "Rendered" {
 			return &conditions[i]
 		}
 	}
@@ -431,8 +433,90 @@ func TestRenderedConditionReportsSecretWriteFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the write error")
 	}
-	cond := findCondition(getPgDoorman(t, r).Status.Conditions, "Rendered")
+	cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SecretWriteFailed" {
 		t.Errorf("Rendered condition = %+v, want False/SecretWriteFailed", cond)
+	}
+}
+
+func TestPluginRemovalAndReturn(t *testing.T) {
+	for name, remove := range map[string]func(*cnpgv1.Cluster){
+		"disabled": func(c *cnpgv1.Cluster) { c.Spec.Plugins[0].Enabled = ptr.To(false) },
+		"removed":  func(c *cnpgv1.Cluster) { c.Spec.Plugins = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newReconciler(t, cluster(), pgDoorman(""))
+			reconcile(t, r)
+
+			var c cnpgv1.Cluster
+			key := types.NamespacedName{Namespace: ns, Name: clusterName}
+			if err := r.Get(context.Background(), key, &c); err != nil {
+				t.Fatal(err)
+			}
+			plugins := c.DeepCopy().Spec.Plugins
+			remove(&c)
+			if err := r.Update(context.Background(), &c); err != nil {
+				t.Fatal(err)
+			}
+
+			// The Cluster no longer names the CR, its event must still reach it.
+			if reqs := r.mapCluster(context.Background(), &c); len(reqs) != 1 || reqs[0].Name != crName {
+				t.Fatalf("mapCluster = %v, want a request for %s", reqs, crName)
+			}
+			reconcile(t, r)
+			cr := getPgDoorman(t, r)
+			if len(cr.Finalizers) != 0 {
+				t.Errorf("finalizers = %v, want none", cr.Finalizers)
+			}
+			cond := renderedCondition(cr.Status.Conditions)
+			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "NotInUse" {
+				t.Errorf("Rendered condition = %+v, want False/NotInUse", cond)
+			}
+			renderedSecret(t, r) // pods that are not replaced yet still need it
+
+			c.Spec.Plugins = plugins
+			if err := r.Update(context.Background(), &c); err != nil {
+				t.Fatal(err)
+			}
+			reconcile(t, r)
+			cr = getPgDoorman(t, r)
+			cond = renderedCondition(cr.Status.Conditions)
+			if cond == nil || cond.Status != metav1.ConditionTrue || len(cr.Finalizers) != 1 {
+				t.Errorf("condition = %+v, finalizers = %v, want the CR in use again", cond, cr.Finalizers)
+			}
+		})
+	}
+}
+
+// Secrets of a deleted Cluster with the same name, or of somebody else, must
+// not be taken over.
+func TestForeignSecretsAreNotTakenOver(t *testing.T) {
+	for _, name := range []string{RenderedSecretName(clusterName), specs.GeneratedAuthSecretName(clusterName)} {
+		t.Run(name, func(t *testing.T) {
+			c := cluster()
+			c.UID = "new"
+			foreign := labeledSecret(name, clusterName)
+			foreign.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: "postgresql.cnpg.io/v1", Kind: "Cluster", Name: clusterName,
+				UID: "old", Controller: ptr.To(true),
+			}}
+			r := newReconciler(t, c, pgDoorman(""), foreign)
+
+			_, _ = r.Reconcile(context.Background(), ctrl.Request{
+				NamespacedName: types.NamespacedName{Namespace: ns, Name: crName},
+			})
+
+			var secret corev1.Secret
+			if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, &secret); err != nil {
+				t.Fatal(err)
+			}
+			if len(secret.Data) != 1 || string(secret.Data["password"]) != "s3cr3t" {
+				t.Errorf("foreign secret was changed: %v", secret.Data)
+			}
+			cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
+			if cond == nil || cond.Status != metav1.ConditionFalse {
+				t.Errorf("Rendered condition = %+v, want False", cond)
+			}
+		})
 	}
 }

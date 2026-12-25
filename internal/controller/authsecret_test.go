@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/specs"
@@ -101,5 +102,58 @@ func TestReconcileRejectsUnlabeledSecretUnderGeneratedName(t *testing.T) {
 	}, &secret)
 	if err == nil {
 		t.Error("no config must be rendered from a foreign secret")
+	}
+}
+
+func setAuthUser(t *testing.T, r *RenderedConfigReconciler, user string) {
+	t.Helper()
+	cr := getPgDoorman(t, r)
+	cr.Spec.Pools["app"].AuthQuery.User = user
+	if err := r.Update(context.Background(), cr); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGeneratedAuthSecretFollowsAuthUser(t *testing.T) {
+	r := newReconciler(t, cluster(), pgDoorman(""))
+	reconcile(t, r)
+	password := string(generatedAuthSecret(t, r).Data["password"])
+
+	setAuthUser(t, r, "new_auth")
+	reconcile(t, r)
+
+	secret := generatedAuthSecret(t, r)
+	if got := string(secret.Data["username"]); got != "new_auth" {
+		t.Errorf("username = %q, want new_auth", got)
+	}
+	if got := string(secret.Data["password"]); got != password {
+		t.Error("the password must be kept")
+	}
+	if cfg := string(renderedSecret(t, r).Data[ConfigKey]); !strings.Contains(cfg, "new_auth") {
+		t.Errorf("rendered config must use the new user, got:\n%s", cfg)
+	}
+}
+
+func TestUserProvidedAuthSecretMismatchKeepsLastConfig(t *testing.T) {
+	own := labeledSecret(specs.GeneratedAuthSecretName(clusterName), clusterName)
+	own.Data["username"] = []byte("doorman_auth")
+	r := newReconciler(t, cluster(), pgDoorman(""), own)
+	reconcile(t, r)
+	before := string(renderedSecret(t, r).Data[ConfigKey])
+
+	setAuthUser(t, r, "new_auth")
+	if res := reconcile(t, r); res.RequeueAfter == 0 {
+		t.Error("a mismatch must be retried")
+	}
+
+	if got := string(generatedAuthSecret(t, r).Data["username"]); got != "doorman_auth" {
+		t.Errorf("user-provided secret must not be changed, got username %q", got)
+	}
+	if got := string(renderedSecret(t, r).Data[ConfigKey]); got != before {
+		t.Error("the last working config must be kept")
+	}
+	cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "AuthSecretFailed" {
+		t.Errorf("Rendered condition = %+v, want False/AuthSecretFailed", cond)
 	}
 }
