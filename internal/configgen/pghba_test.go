@@ -68,14 +68,14 @@ func TestGenerate_ClientAccess(t *testing.T) {
 		return cfg.General
 	}
 
-	if got := render(nil); got.TLSMode != "require" || got.PgHBA != "" {
+	if got := render(nil); got.TLSMode != "allow" || got.PgHBA != "" {
 		t.Errorf("defaults: tls_mode %q, pg_hba %q", got.TLSMode, got.PgHBA)
 	}
 	got := render(&v1alpha1.GeneralSpec{
-		TLSMode: "allow",
+		TLSMode: "require",
 		PgHBA:   []string{"hostssl all all 10.0.0.0/8 scram-sha-256"},
 	})
-	if got.TLSMode != "allow" || !strings.HasPrefix(got.PgHBA, "hostssl all all 10.0.0.0/8 scram-sha-256\n") {
+	if got.TLSMode != "require" || !strings.HasPrefix(got.PgHBA, "hostssl all all 10.0.0.0/8 scram-sha-256\n") {
 		t.Errorf("tls_mode %q, pg_hba %q", got.TLSMode, got.PgHBA)
 	}
 

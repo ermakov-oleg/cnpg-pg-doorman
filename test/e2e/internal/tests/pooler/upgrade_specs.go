@@ -371,19 +371,19 @@ var _ = Describe("staged sidecar rollout", Serial, Label("operations"), func() {
 		sidecarImageNext    = "pg-doorman-wrapper:testing-next"
 	)
 
-	It("should replace only the pods of clusters that are not held back", func(ctx SpecContext) {
+	It("should upgrade the plugin, one cluster and then the others", func(ctx SpecContext) {
 		cl, _, _, err := internalClient.NewClient()
 		Expect(err).NotTo(HaveOccurred())
 		ns, err := namespace.CreateUniqueNamespace(ctx, cl, "staged")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func(ctx SpecContext) {
 			_ = cl.Delete(ctx, ns)
+			setPluginImage(ctx, cl, pluginImageCurrent)
 			setDefaultSidecarImage(ctx, cl, "")
 		})
 
-		// free follows the plugin, pinned sets sidecarImage, held disables the
-		// pod spec reconciliation of CNPG.
-		clusters := []string{"free", "pinned", "held"}
+		const canary, other = "canary", "other"
+		clusters := []string{canary, other}
 		for _, name := range clusters {
 			cr := newPgDoorman(ns.Name, "cr-"+name, name)
 			// The admin password Secret is labeled for a single cluster.
@@ -399,18 +399,6 @@ var _ = Describe("staged sidecar rollout", Serial, Label("operations"), func() {
 				g.Expect(cluster.IsReady(current)).To(BeTrue())
 			}).WithTimeout(10 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		}
-		instance := func(name string) (types.UID, string) {
-			GinkgoHelper()
-			var pod corev1.Pod
-			Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: name + "-1"}, &pod)).To(Succeed())
-			for _, c := range pod.Spec.InitContainers {
-				if c.Name == "pg-doorman" {
-					return pod.UID, c.Image
-				}
-			}
-			Fail("no pg-doorman container in " + pod.Name)
-			return "", ""
-		}
 		updateCluster := func(name string, mutate func(*cnpgv1.Cluster)) {
 			GinkgoHelper()
 			Eventually(func(g Gomega) {
@@ -420,68 +408,89 @@ var _ = Describe("staged sidecar rollout", Serial, Label("operations"), func() {
 				g.Expect(cl.Update(ctx, &current)).To(Succeed())
 			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
 		}
-		expectReplaced := func(name string, old types.UID) {
+		setSidecarImage := func(name, image string) {
 			GinkgoHelper()
-			Eventually(func(g Gomega) {
-				var pod corev1.Pod
-				g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: name + "-1"}, &pod)).To(Succeed())
-				g.Expect(pod.UID).NotTo(Equal(old))
-			}).WithTimeout(5 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
-			waitReady(name)
-			_, image := instance(name)
-			Expect(image).To(Equal(sidecarImageNext))
+			updateCluster(name, func(c *cnpgv1.Cluster) {
+				if image == "" {
+					delete(c.Spec.Plugins[0].Parameters, "sidecarImage")
+					return
+				}
+				c.Spec.Plugins[0].Parameters["sidecarImage"] = image
+			})
+		}
+		// CNPG compares the pod specs on its next reconcile of each cluster.
+		reconciles := 0
+		reconcileAll := func() {
+			GinkgoHelper()
+			reconciles++
+			for _, name := range clusters {
+				updateCluster(name, func(c *cnpgv1.Cluster) {
+					if c.Annotations == nil {
+						c.Annotations = map[string]string{}
+					}
+					c.Annotations["e2e/reconcile"] = strconv.Itoa(reconciles)
+				})
+			}
 		}
 
 		uids := map[string]types.UID{}
+		instance := func(g Gomega, name string) (types.UID, string) {
+			var pod corev1.Pod
+			g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: name + "-1"}, &pod)).To(Succeed())
+			for _, c := range pod.Spec.InitContainers {
+				if c.Name == "pg-doorman" {
+					return pod.UID, c.Image
+				}
+			}
+			return pod.UID, ""
+		}
+		expectReplaced := func(name, image string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				uid, got := instance(g, name)
+				g.Expect(uid).NotTo(Equal(uids[name]))
+				g.Expect(got).To(Equal(image))
+			}).WithTimeout(5 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+			waitReady(name)
+			uids[name], _ = instance(Default, name)
+		}
+		expectKept := func(names ...string) {
+			GinkgoHelper()
+			Consistently(func(g Gomega) {
+				for _, name := range names {
+					uid, _ := instance(g, name)
+					g.Expect(uid).To(Equal(uids[name]), name)
+				}
+			}).WithTimeout(30 * time.Second).WithPolling(5 * time.Second).Should(Succeed())
+		}
+
 		for _, name := range clusters {
 			waitReady(name)
-			uid, image := instance(name)
+			uid, image := instance(Default, name)
 			Expect(image).To(Equal(sidecarImageCurrent))
 			uids[name] = uid
 		}
 
-		By("holding two clusters back")
-		updateCluster("pinned", func(c *cnpgv1.Cluster) {
-			c.Spec.Plugins[0].Parameters["sidecarImage"] = sidecarImageCurrent
-		})
-		updateCluster("held", func(c *cnpgv1.Cluster) {
-			if c.Annotations == nil {
-				c.Annotations = map[string]string{}
-			}
-			c.Annotations["cnpg.io/reconcilePodSpec"] = "disabled"
-		})
+		By("upgrading the plugin with the same default sidecar: no pod is replaced")
+		setPluginImage(ctx, cl, pluginImageNext)
+		reconcileAll()
+		expectKept(clusters...)
 
+		By("trying the new sidecar in one cluster")
+		setSidecarImage(canary, sidecarImageNext)
+		expectReplaced(canary, sidecarImageNext)
+		expectKept(other)
+
+		By("changing the default: only the other cluster is updated")
 		setDefaultSidecarImage(ctx, cl, sidecarImageNext)
-		// CNPG compares the pod specs on its next reconcile of each cluster.
-		for _, name := range clusters {
-			updateCluster(name, func(c *cnpgv1.Cluster) {
-				if c.Annotations == nil {
-					c.Annotations = map[string]string{}
-				}
-				c.Annotations["e2e/reconcile"] = "1"
-			})
-		}
+		reconcileAll()
+		expectReplaced(other, sidecarImageNext)
+		setSidecarImage(canary, "")
+		expectKept(canary)
 
-		By("waiting for the cluster that follows the plugin")
-		expectReplaced("free", uids["free"])
-
-		By("checking that the other clusters keep their pods")
-		Consistently(func(g Gomega) {
-			for _, name := range []string{"pinned", "held"} {
-				uid, image := instance(name)
-				g.Expect(uid).To(Equal(uids[name]), name)
-				g.Expect(image).To(Equal(sidecarImageCurrent), name)
-			}
-		}).WithTimeout(30 * time.Second).WithPolling(5 * time.Second).Should(Succeed())
-
-		By("releasing them")
-		updateCluster("pinned", func(c *cnpgv1.Cluster) {
-			delete(c.Spec.Plugins[0].Parameters, "sidecarImage")
-		})
-		updateCluster("held", func(c *cnpgv1.Cluster) {
-			delete(c.Annotations, "cnpg.io/reconcilePodSpec")
-		})
-		expectReplaced("pinned", uids["pinned"])
-		expectReplaced("held", uids["held"])
+		By("rolling back one cluster")
+		setSidecarImage(other, sidecarImageCurrent)
+		expectReplaced(other, sidecarImageCurrent)
+		expectKept(canary)
 	})
 })

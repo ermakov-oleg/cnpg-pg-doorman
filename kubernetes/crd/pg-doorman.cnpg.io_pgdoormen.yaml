@@ -132,13 +132,14 @@ spec:
                     pattern: ^[0-9]+(ms|s|m|h|d)?$
                     type: string
                   tlsMode:
-                    default: require
+                    default: allow
                     description: |-
-                      TLSMode controls TLS of client connections (default: "require").
-                      "require" rejects clients that do not use TLS, "allow" accepts both.
+                      TLSMode controls TLS of client connections (default: "allow").
+                      "allow" accepts clients with and without TLS, "require" rejects clients
+                      that do not use TLS.
                     enum:
-                    - require
                     - allow
+                    - require
                     type: string
                   workerThreads:
                     default: 4

@@ -11,7 +11,9 @@ image:
 # Rendered into the SIDECAR_IMAGE key of the plugin Secret.
 sidecarImage:
   repository: ghcr.io/ermakov-oleg/cnpg-pg-doorman-wrapper
-  # Defaults to the chart appVersion (the release tag, e.g. v0.5.0).
+  # Defaults to the chart appVersion (the release tag, e.g. v0.5.0). A plugin
+  # upgrade then replaces the PostgreSQL pods of all clusters at once. Set the
+  # tag to upgrade the sidecars separately, see docs/upgrades.md.
   tag: ""
 
 # Overrides the "pg-doorman" name used for all managed resources.
