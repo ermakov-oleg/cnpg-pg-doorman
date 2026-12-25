@@ -34,8 +34,12 @@ func NewRoleWatcher(roleFile string, process Restarter, logger *slog.Logger) *Ro
 	}
 }
 
-// Run polls the role file at the given interval until the context is done.
+// Run polls the role file at the given interval until the context is done. The
+// first check is immediate: a demotion before the first tick would otherwise be
+// taken for the initial role, and the sessions opened by then would stay.
 func (w *RoleWatcher) Run(ctx context.Context, pollIntervalSec int) {
+	w.check(ctx)
+
 	ticker := time.NewTicker(time.Duration(pollIntervalSec) * time.Second)
 	defer ticker.Stop()
 
