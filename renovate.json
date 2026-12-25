@@ -31,12 +31,6 @@
         "sigs.k8s.io/controller-runtime"
       ],
       "groupName": "kubernetes go modules"
-    },
-    {
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/ozontech/pg_doorman"],
-      "matchUpdateTypes": ["major", "minor"],
-      "dependencyDashboardApproval": true
     }
   ]
 }
