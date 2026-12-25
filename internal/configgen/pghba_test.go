@@ -18,7 +18,8 @@ func TestRenderPgHBA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "hostssl app app,reports 10.0.0.0/8 scram-sha-256\n" +
+	want := "hostssl app app 10.0.0.0/8 scram-sha-256\n" +
+		"hostssl app reports 10.0.0.0/8 scram-sha-256\n" +
 		"host all all fd00::/8 reject\n" +
 		"host all all 0.0.0.0/0 reject\n" +
 		"host all all ::/0 reject\n"

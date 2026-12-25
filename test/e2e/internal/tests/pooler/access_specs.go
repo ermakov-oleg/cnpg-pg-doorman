@@ -106,7 +106,7 @@ var _ = Describe("pg_doorman client access", func() {
 		By("rejecting the address of the client pod")
 		updateConfig(func(g *pgdoormanv1alpha1.GeneralSpec) {
 			g.PgHBA = []string{
-				"host all all " + clientPod.Status.PodIP + "/32 reject",
+				"host all e2e_plain,app " + clientPod.Status.PodIP + "/32 reject",
 				"hostssl all all 0.0.0.0/0 scram-sha-256",
 			}
 		})
