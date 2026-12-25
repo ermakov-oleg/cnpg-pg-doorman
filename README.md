@@ -310,6 +310,14 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > `Rendered` condition of the `PgDoorman` shows why the Secret cannot be
 > rendered. A deleted Secret is rendered again automatically.
 
+> **Rejected configuration**: the plugin tests every configuration with its own
+> pg_doorman binary before it updates the `<cluster>-doorman-config` Secret. If
+> pg_doorman rejects a value, the Secret keeps the last good configuration. Running
+> poolers and pods that start later use that one. The `PgDoorman` reports
+> `Rendered=False` with the reason `ConfigRejected` and the error from pg_doorman.
+> The sidecar tests the configuration again with the binary that it runs, which
+> matters when the sidecar image has another version of pg_doorman.
+
 ### Client access
 
 pg_doorman connects to PostgreSQL through `localhost`. The `pg_hba` rules of the

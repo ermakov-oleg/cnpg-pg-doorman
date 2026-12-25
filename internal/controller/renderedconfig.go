@@ -67,6 +67,9 @@ type RenderedConfigReconciler struct {
 	// Binary is the desired pg_doorman binary published to wrappers via the
 	// rendered Secret; nil disables in-place binary delivery.
 	Binary *wrapper.BinarySpec
+	// TestConfig checks a rendered config with the pg_doorman binary of the
+	// plugin; nil skips the check.
+	TestConfig func(ctx context.Context, config []byte) error
 }
 
 // Reconcile renders the config for one PgDoorman.
@@ -166,10 +169,19 @@ func (r *RenderedConfigReconciler) reconcileConfig(
 	}
 
 	data, generatedAdmin, err := r.render(ctx, spec, pgDoorman.Namespace, cluster, cfg)
+	if err == nil && r.TestConfig != nil {
+		// A config that pg_doorman rejects must not replace the last good one:
+		// a pod that starts with it would have no pooler.
+		err = r.TestConfig(ctx, data)
+	}
 	if err != nil {
-		r.eventf(pgDoorman, "RenderFailed", "%v", err)
+		reason := "RenderFailed"
+		if errors.Is(err, wrapper.ErrConfigRejected) {
+			reason = "ConfigRejected"
+		}
+		r.eventf(pgDoorman, reason, "%v", err)
 		logger.Error(err, "config render failed", "cluster", cluster.Name)
-		if statusErr := r.setRendered(ctx, pgDoorman, false, "RenderFailed", err.Error()); statusErr != nil {
+		if statusErr := r.setRendered(ctx, pgDoorman, false, reason, err.Error()); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
