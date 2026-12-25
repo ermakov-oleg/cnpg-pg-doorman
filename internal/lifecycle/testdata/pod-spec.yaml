@@ -1,0 +1,75 @@
+containers: null
+initContainers:
+- env:
+  - name: CONFIG_SOURCE
+    value: /etc/pg-doorman-config/pg_doorman.yaml
+  - name: HEALTH_PORT
+    value: "8081"
+  - name: LOG_LEVEL
+  - name: TLS_CERT_PATH
+    value: /etc/pg-doorman-tls/tls.crt
+  - name: TLS_KEY_PATH
+    value: /etc/pg-doorman-tls/tls.key
+  - name: ROLE_FILE
+    value: /etc/pg-doorman-podinfo/role
+  image: wrapper:test
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 8081
+    initialDelaySeconds: 10
+    periodSeconds: 30
+  name: pg-doorman
+  ports:
+  - containerPort: 6432
+    name: pooler
+    protocol: TCP
+  - containerPort: 9127
+    name: pgd-metrics
+    protocol: TCP
+  - containerPort: 8081
+    name: pgd-wrapper
+    protocol: TCP
+  resources: {}
+  restartPolicy: Always
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+    privileged: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  volumeMounts:
+  - mountPath: /tmp
+    name: pg-doorman-scratch
+  - mountPath: /etc/pg-doorman-tls
+    name: pg-doorman-server-tls
+    readOnly: true
+  - mountPath: /etc/pg-doorman-config
+    name: pg-doorman-config
+    readOnly: true
+  - mountPath: /etc/pg-doorman-podinfo
+    name: pg-doorman-podinfo
+    readOnly: true
+volumes:
+- emptyDir:
+    medium: Memory
+    sizeLimit: 64Mi
+  name: pg-doorman-scratch
+- name: pg-doorman-server-tls
+  secret:
+    optional: true
+    secretName: cluster-server
+- downwardAPI:
+    items:
+    - fieldRef:
+        fieldPath: metadata.labels['cnpg.io/instanceRole']
+      path: role
+  name: pg-doorman-podinfo
+- name: pg-doorman-config
+  secret:
+    optional: true
+    secretName: cluster-doorman-config
