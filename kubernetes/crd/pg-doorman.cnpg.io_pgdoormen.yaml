@@ -131,13 +131,6 @@ spec:
                       A plain number is milliseconds; suffixes ms/s/m/h/d are supported.
                     pattern: ^[0-9]+(ms|s|m|h|d)?$
                     type: string
-                  shutdownTimeout:
-                    default: 10s
-                    description: |-
-                      ShutdownTimeout is the graceful shutdown timeout (default: "10s").
-                      A plain number is milliseconds; suffixes ms/s/m/h/d are supported.
-                    pattern: ^[0-9]+(ms|s|m|h|d)?$
-                    type: string
                   tlsMode:
                     default: require
                     description: |-

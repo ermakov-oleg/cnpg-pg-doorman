@@ -25,10 +25,10 @@ var (
 		Help: "Unexpected pg_doorman exits followed by an in-process restart.",
 	})
 
-	// BinaryUpgradesTotal counts SIGUSR2 handover outcomes.
+	// BinaryUpgradesTotal counts binaries installed and rejected while running.
 	BinaryUpgradesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "pg_doorman_wrapper_binary_upgrades_total",
-		Help: "In-place pg_doorman binary upgrade handovers by result.",
+		Help: "In-place pg_doorman binary upgrades by result.",
 	}, []string{"result"})
 
 	// ConfigStale is 1 while the mounted rendered config differs from the

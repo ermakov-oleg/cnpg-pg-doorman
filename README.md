@@ -12,7 +12,7 @@ CloudNativePG provides connection pooling through its `Pooler` CRD, which deploy
 The plugin consists of two components:
 
 - **Plugin Server** — a gRPC server the CNPG controller talks to. It injects the pg_doorman sidecar via lifecycle hooks, blocks cluster creation until the corresponding `PgDoorman` CR exists, and (leader-elected) renders the CR and its referenced Secrets into a per-cluster `<cluster>-doorman-config` Secret.
-- **Wrapper sidecar** — supervises the pg_doorman process inside each PostgreSQL pod: applies configuration from the mounted Secret (SIGHUP hot-reload; non-reloadable fields trigger a graceful in-place process restart), restarts it on crash, and drops pooler sessions when the instance is demoted. It has no Kubernetes client of its own, so PostgreSQL pods need zero RBAC.
+- **Wrapper sidecar** — supervises the pg_doorman process inside each PostgreSQL pod: applies configuration from the mounted Secret (SIGHUP hot-reload; non-reloadable fields restart the process, which closes client sessions), restarts it on crash, and drops pooler sessions when the instance is demoted. It has no Kubernetes client of its own, so PostgreSQL pods need zero RBAC.
 
 ```
 ┌──────────────────┐   gRPC   ┌──────────────────────────┐
@@ -95,10 +95,7 @@ spec:
 Without `passwordSecretRef` the plugin generates a `kubernetes.io/basic-auth`
 Secret named `my-cluster-doorman-auth` with a random password for the
 `doorman_auth` role — no secret material has to live in your manifests
-(GitOps-friendly). To rotate the password, delete the Secret: the plugin
-recreates it and CNPG syncs the role. Pods receive the new password within about
-a minute. Until then a login of a user whose password is not cached yet can fail;
-open sessions are not affected.
+(GitOps-friendly). See [Rotating the auth password](#rotating-the-auth-password).
 
 To bring your own password instead, create the Secret yourself and point
 `authQuery.passwordSecretRef` at it:
@@ -233,7 +230,21 @@ by `postInitSQL`. A role created only through `managed.roles` does not exist yet
 at that point: run `GRANT CONNECT ON DATABASE postgres TO doorman_auth` as a
 superuser after CNPG has created it.
 
+#### Rotating the auth password
+
+- If the plugin generated the Secret, delete it. The plugin creates it again with
+  a new password.
+- If you created the Secret, change its `password`.
+
+CNPG sets the new password on the role, and pods receive it within about a
+minute. Open connections stay, also inside a transaction. Until both sides have
+the same password, a new login can fail with
+`Authentication service unavailable`, so clients must retry.
+
 #### Changing the auth role
+
+This replaces the role itself. Clients see the same as during a password rotation.
+
 
 1. As a superuser, create the new role and grant it the same access:
 
@@ -247,7 +258,7 @@ superuser after CNPG has created it.
    `authQuery.user`. The plugin updates the `username` in the Secret it generated
    and keeps the password, then CNPG sets the password of the new role. If you
    created the Secret yourself, change its `username` too.
-3. Remove the old role.
+3. When logins through the pooler work, remove the old role.
 
 See the [examples/](examples/) directory for more configuration samples.
 
@@ -268,16 +279,25 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > the pooler Service.
 
 > **Certificate rotation**: when the server certificate changes, the wrapper
-> checks the new certificate and key as a pair and gracefully restarts
-> pg_doorman, because pg_doorman reads them only at start. Client sessions are
-> closed and must reconnect. An unusable pair keeps the current one and sets
-> `pg_doorman_wrapper_config_stale` to `1`.
+> checks the new certificate and key as a pair and restarts pg_doorman, because
+> pg_doorman reads them only at start. An unusable pair keeps the current one and
+> sets `pg_doorman_wrapper_config_stale` to `1`. CNPG renews its own certificates
+> 7 days before they expire, by default every 83 days.
+
+> **What closes client connections**: every restart of the pg_doorman process
+> closes all client connections of that pod at once, also in the middle of a
+> transaction. New connections fail until the process is up again, usually for
+> less than a second. pg_doorman restarts when the server certificate,
+> `workerThreads`, `maxConnections` or `tlsMode` changes, on an
+> [in-place upgrade](#in-place-pg_doorman-upgrades) and when the instance is
+> demoted. Other settings are applied without a restart. Clients must reconnect
+> and retry the interrupted transaction.
 
 > **Propagation latency**: configuration changes reach pods via the kubelet's
 > Secret volume sync, typically within ~1 minute.
 
 > **Failover behavior**: when an instance is demoted (failover/switchover), the
-> wrapper gracefully restarts pg_doorman on that pod to drop long-lived client
+> wrapper restarts pg_doorman on that pod to drop long-lived client
 > sessions — otherwise they would keep hitting the demoted (now read-only)
 > instance forever. Clients must implement reconnect-on-error; on reconnect the
 > Service routes them to the new primary.
@@ -517,7 +537,6 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `connectTimeout`   | `3s`        | Backend connection timeout          |
 | `idleTimeout`      | `5m`        | Idle connection timeout             |
 | `serverLifetime`   | `5m`        | Backend connection max lifetime     |
-| `shutdownTimeout`  | `10s`       | Graceful shutdown timeout           |
 | `tlsMode`          | `require`   | `require` rejects clients without TLS, `allow` accepts both. See [Client access](#client-access) |
 | `pgHBA`            | —           | Access rules for client connections. Without rules, any address may log in. See [Client access](#client-access) |
 | `adminUsername`    | `admin`     | Admin console username              |
@@ -541,7 +560,7 @@ A new sidecar image replaces the PostgreSQL pods of every cluster that uses the 
 
 ## In-place pg_doorman upgrades
 
-Opt-in per cluster via the plugin parameter `inPlaceUpgrades: "true"`. When the plugin is upgraded to a release that pins a newer pg_doorman, running sidecars download the new binary from the plugin (sha256-verified), validate it against the current config, and hand over via pg_doorman's built-in `SIGUSR2` mechanism — idle client connections migrate to the new process, and the pod never restarts.
+Opt-in per cluster via the plugin parameter `inPlaceUpgrades: "true"`. When the plugin is upgraded to a release that pins a newer pg_doorman, running sidecars download the new binary from the plugin (sha256-verified), validate it against the current config and restart the pg_doorman process. The pod and PostgreSQL keep running, but client connections through the pooler are closed and must reconnect.
 
 See [docs/in-place-upgrades.md](docs/in-place-upgrades.md) for the full mechanics, security model, client-facing caveats, and how to pin the sidecar image tag so in-place upgrades actually get a chance to run.
 

@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// Restarter gracefully restarts the pg_doorman process.
+// Restarter restarts the pg_doorman process.
 type Restarter interface {
 	Restart() error
 }
 
 // RoleWatcher polls the downward-API file with the pod's CNPG instance role
-// and gracefully restarts the pooler on demotion (primary -> replica): after
+// and restarts the pooler on demotion (primary -> replica): after
 // a failover the demoted primary keeps serving long-lived client connections
 // that would otherwise hit read-only errors forever; the drain forces clients
 // to reconnect through the Service to the new primary.
