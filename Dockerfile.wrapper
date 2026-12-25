@@ -10,7 +10,13 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /doorman-wrapper ./cmd/wrapper/
 
-# Final image: pg_doorman base + our wrapper
-FROM ghcr.io/ozontech/pg_doorman:v3.11.0@sha256:b4c32c60e4267bbfe5ddd138c53a16e9f2e143fc64d7b3fae879b711d0db8578
+FROM ghcr.io/ozontech/pg_doorman:v3.11.0@sha256:b4c32c60e4267bbfe5ddd138c53a16e9f2e143fc64d7b3fae879b711d0db8578 AS doorman
+
+# Final image: only the pg_doorman binary, the libraries it needs (glibc,
+# OpenSSL) and a busybox shell for debugging. The pg_doorman image also brings
+# psql, perl and more, whose vulnerabilities only its next release fixes.
+FROM gcr.io/distroless/cc-debian13:debug-nonroot@sha256:c366020d90478ea2a9deee4bc99aac7517a43728d717cf3b5e1c9b61a996b68f
+COPY --from=doorman /usr/bin/pg_doorman /usr/bin/pg_doorman
 COPY --from=go-builder /doorman-wrapper /usr/local/bin/doorman-wrapper
+ENV RUST_LOG=info
 ENTRYPOINT ["/usr/local/bin/doorman-wrapper"]
