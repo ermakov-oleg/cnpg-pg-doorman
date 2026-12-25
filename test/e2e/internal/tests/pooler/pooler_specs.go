@@ -956,4 +956,117 @@ var _ = Describe("pg_doorman pooler", func() {
 		Eventually(servedSerial).WithTimeout(4 * time.Minute).WithPolling(5 * time.Second).Should(Equal(newSerial))
 		expectVerifyFull()
 	})
+
+	// Test 19: changing the auth role, then removing and restoring the plugin
+	It("should follow an auth role change and plugin removal", func(ctx SpecContext) {
+		const clusterName, configName, newRole = "test-lifecycle", "cr-lifecycle", "doorman_auth_new"
+		createClusterAndWait(ctx, cl, ns, clusterName, configName)
+		clusterKey := types.NamespacedName{Namespace: ns.Name, Name: clusterName}
+		configKey := types.NamespacedName{Namespace: ns.Name, Name: configName}
+
+		updateCluster := func(change func(*cnpgv1.Cluster)) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var current cnpgv1.Cluster
+				g.Expect(cl.Get(ctx, clusterKey, &current)).To(Succeed())
+				change(&current)
+				g.Expect(cl.Update(ctx, &current)).To(Succeed())
+			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		}
+		expectRendered := func(status metav1.ConditionStatus, reason string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var cr pgdoormanv1alpha1.PgDoorman
+				g.Expect(cl.Get(ctx, configKey, &cr)).To(Succeed())
+				cond := meta.FindStatusCondition(cr.Status.Conditions, "Rendered")
+				g.Expect(cond).NotTo(BeNil())
+				g.Expect(string(cond.Status) + "/" + cond.Reason).To(Equal(string(status) + "/" + reason))
+			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		}
+		expectSidecar := func(want bool) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var current cnpgv1.Cluster
+				g.Expect(cl.Get(ctx, clusterKey, &current)).To(Succeed())
+				g.Expect(cluster.IsReady(current)).To(BeTrue())
+				var pod corev1.Pod
+				g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: clusterName + "-1"}, &pod)).To(Succeed())
+				g.Expect(pod.DeletionTimestamp).To(BeNil())
+				found := false
+				for _, c := range pod.Spec.InitContainers {
+					found = found || c.Name == "pg-doorman"
+				}
+				g.Expect(found).To(Equal(want))
+			}).WithTimeout(6 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		expectPooler := func() {
+			GinkgoHelper()
+			password := getAppPassword(ctx, cl, ns.Name, clusterName)
+			Eventually(func(g Gomega) {
+				stdout, _, err := psqlViaPooler(ctx, clientset, restConfig, ns.Name, clusterName+"-1", password, "app", "app", "SELECT 1")
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(strings.TrimSpace(stdout)).To(Equal("1"))
+			}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		expectPooler()
+
+		By("creating the new auth role next to the old one")
+		updateCluster(func(c *cnpgv1.Cluster) {
+			role := c.Spec.Managed.Roles[0]
+			role.Name = newRole
+			c.Spec.Managed.Roles = append(c.Spec.Managed.Roles, role)
+		})
+		Eventually(func(g Gomega) {
+			_, stderr, err := command.ExecuteInContainer(ctx, clientset, restConfig,
+				command.ContainerLocator{NamespaceName: ns.Name, PodName: clusterName + "-1", ContainerName: "postgres"},
+				nil, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c",
+					"DO 'BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = ''" + newRole + "'') " +
+						"THEN CREATE ROLE " + newRole + " LOGIN NOINHERIT; END IF; END'; " +
+						"GRANT CONNECT ON DATABASE app TO " + newRole + "; " +
+						"GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO " + newRole})
+			g.Expect(err).NotTo(HaveOccurred(), stderr)
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("switching authQuery.user")
+		Eventually(func(g Gomega) {
+			var cr pgdoormanv1alpha1.PgDoorman
+			g.Expect(cl.Get(ctx, configKey, &cr)).To(Succeed())
+			cr.Spec.Pools["app"].AuthQuery.User = newRole
+			g.Expect(cl.Update(ctx, &cr)).To(Succeed())
+		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		Eventually(func(g Gomega) {
+			var secret corev1.Secret
+			g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: clusterName + "-doorman-auth"}, &secret)).To(Succeed())
+			g.Expect(string(secret.Data["username"])).To(Equal(newRole))
+		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		Eventually(func() string {
+			stdout, _, _ := command.ExecuteInContainer(ctx, clientset, restConfig,
+				command.ContainerLocator{NamespaceName: ns.Name, PodName: clusterName + "-1", ContainerName: "pg-doorman"},
+				nil, []string{"cat", "/tmp/pg_doorman.yaml"})
+			return stdout
+		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(ContainSubstring(newRole))
+
+		By("dropping the old role, so that logins can only use the new one")
+		updateCluster(func(c *cnpgv1.Cluster) { c.Spec.Managed.Roles = c.Spec.Managed.Roles[1:] })
+		_, stderr, err := command.ExecuteInContainer(ctx, clientset, restConfig,
+			command.ContainerLocator{NamespaceName: ns.Name, PodName: clusterName + "-1", ContainerName: "postgres"},
+			nil, []string{"psql", "-U", "postgres", "-d", "app", "-c", "ALTER ROLE doorman_auth NOLOGIN"})
+		Expect(err).NotTo(HaveOccurred(), stderr)
+		expectPooler()
+
+		By("removing the plugin")
+		var plugins []cnpgv1.PluginConfiguration
+		updateCluster(func(c *cnpgv1.Cluster) {
+			plugins = c.Spec.Plugins
+			c.Spec.Plugins = nil
+		})
+		expectRendered(metav1.ConditionFalse, "NotInUse")
+		expectSidecar(false)
+
+		By("adding the plugin again: a cold pooler logs in with the new role")
+		updateCluster(func(c *cnpgv1.Cluster) { c.Spec.Plugins = plugins })
+		expectRendered(metav1.ConditionTrue, "Rendered")
+		expectSidecar(true)
+		expectPooler()
+	})
 })

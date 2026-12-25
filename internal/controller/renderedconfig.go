@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
@@ -96,8 +97,7 @@ func (r *RenderedConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			return ctrl.Result{}, r.releaseFinalizer(ctx, &pgDoorman)
 		}
 		// Keep rendering while a Cluster uses the CR: new pods still need the
-		// config. Requeue, because an event of a Cluster that stops using this
-		// CR is not mapped back to it.
+		// config.
 		r.eventf(&pgDoorman, "DeletionBlocked",
 			"PgDoorman is still referenced by cluster %q", pgDoorman.Spec.ClusterRef.Name)
 		result, err := r.reconcileConfig(ctx, &pgDoorman, &cluster)
@@ -112,7 +112,14 @@ func (r *RenderedConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	if !clusterExists {
 		// The Cluster may not exist yet (GitOps ordering).
-		return ctrl.Result{RequeueAfter: requeueAfter}, nil
+		return ctrl.Result{RequeueAfter: requeueAfter}, r.setRendered(ctx, &pgDoorman, false, "ClusterNotFound",
+			fmt.Sprintf("cluster %q does not exist", pgDoorman.Spec.ClusterRef.Name))
+	}
+	if !inUse {
+		// The rendered Secret stays until the Cluster is deleted: pods that
+		// CNPG has not replaced yet still run the sidecar.
+		return ctrl.Result{}, r.setRendered(ctx, &pgDoorman, false, "NotInUse",
+			fmt.Sprintf("cluster %q does not use this PgDoorman", cluster.Name))
 	}
 
 	return r.reconcileConfig(ctx, &pgDoorman, &cluster)
@@ -128,10 +135,6 @@ func (r *RenderedConfigReconciler) reconcileConfig(
 	logger := log.FromContext(ctx)
 
 	cfg := config.NewFromCluster(cluster)
-	if !cfg.Enabled || cfg.ConfigName != pgDoorman.Name {
-		// The cluster does not (or no longer does) use this CR.
-		return ctrl.Result{}, nil
-	}
 	if err := cfg.Validate(); err != nil {
 		r.eventf(pgDoorman, "InvalidPluginConfig", "plugin parameters invalid: %v", err)
 		return ctrl.Result{}, r.setRendered(ctx, pgDoorman, false, "InvalidPluginConfig", err.Error())
@@ -303,10 +306,11 @@ func (r *RenderedConfigReconciler) render(
 }
 
 // ensureGeneratedAuthSecret creates the per-cluster auth_query password
-// Secret when no explicit passwordSecretRef is set. An existing Secret is
-// never overwritten: labeled means user-provided (BYO password), unlabeled is
-// invisible to the label-scoped informer and surfaces as AlreadyExists on
-// create — reported instead of clobbering a foreign Secret.
+// Secret when no explicit passwordSecretRef is set, and keeps its username in
+// sync with the auth user: CNPG refuses a password Secret of another role. A
+// Secret the plugin did not create is only checked, never changed: labeled
+// means user-provided (BYO password), unlabeled is invisible to the
+// label-scoped informer and surfaces as AlreadyExists on create.
 func (r *RenderedConfigReconciler) ensureGeneratedAuthSecret(
 	ctx context.Context,
 	cluster *cnpgv1.Cluster,
@@ -316,7 +320,7 @@ func (r *RenderedConfigReconciler) ensureGeneratedAuthSecret(
 	var existing corev1.Secret
 	err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: name}, &existing)
 	if err == nil {
-		return nil
+		return r.syncAuthSecret(ctx, cluster, &existing, user)
 	}
 	if !apierrs.IsNotFound(err) {
 		return err
@@ -353,6 +357,48 @@ func (r *RenderedConfigReconciler) ensureGeneratedAuthSecret(
 		return err
 	}
 	return nil
+}
+
+func (r *RenderedConfigReconciler) syncAuthSecret(
+	ctx context.Context,
+	cluster *cnpgv1.Cluster,
+	secret *corev1.Secret,
+	user string,
+) error {
+	username := strings.TrimSpace(string(secret.Data["username"]))
+	hasPassword := len(secret.Data["password"]) > 0
+
+	owner := metav1.GetControllerOf(secret)
+	if owner == nil {
+		if username != "" && username != user {
+			return fmt.Errorf("secret %q is for user %q, but authQuery.user is %q", secret.Name, username, user)
+		}
+		if !hasPassword {
+			return fmt.Errorf("secret %q has no password", secret.Name)
+		}
+		return nil
+	}
+	if owner.UID != cluster.UID {
+		return fmt.Errorf("secret %q belongs to another object: %s %q", secret.Name, owner.Kind, owner.Name)
+	}
+	if username == user && hasPassword {
+		return nil
+	}
+
+	patch := client.MergeFrom(secret.DeepCopy())
+	if secret.Data == nil {
+		secret.Data = map[string][]byte{}
+	}
+	secret.Data["username"] = []byte(user)
+	if !hasPassword {
+		password, err := randomPassword()
+		if err != nil {
+			return err
+		}
+		secret.Data["password"] = []byte(password)
+	}
+	log.FromContext(ctx).Info("updating generated auth secret", "name", secret.Name, "namespace", secret.Namespace)
+	return r.Patch(ctx, secret, patch)
 }
 
 func randomPassword() (string, error) {
@@ -428,6 +474,10 @@ func (r *RenderedConfigReconciler) upsertSecret(
 		return r.Create(ctx, desired)
 	}
 
+	if !metav1.IsControlledBy(&existing, cluster) {
+		return fmt.Errorf("secret %q was not created for this cluster, remove or rename it", existing.Name)
+	}
+
 	if string(existing.Data[ConfigKey]) == string(data) &&
 		string(existing.Data[generatedAdminPasswordKey]) == generatedAdmin &&
 		string(existing.Data[wrapper.BinarySpecKey]) == string(binaryJSON) {
@@ -461,30 +511,32 @@ func (r *RenderedConfigReconciler) eventf(obj client.Object, reason, format stri
 }
 
 // SetupWithManager wires the controller: reconciles on PgDoorman changes,
-// on Cluster changes (plugin parameters carry ports and the configName), and
+// on Cluster changes (plugin parameters, plugin removal, deletion), and
 // on Secret changes: referenced ones (password rotation re-renders
 // immediately) and the rendered one (a lost or edited Secret is restored; an
 // unchanged one is not written, so our own writes do not loop).
 func (r *RenderedConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	mapCluster := func(ctx context.Context, obj client.Object) []ctrl.Request {
-		cluster, ok := obj.(*cnpgv1.Cluster)
-		if !ok {
-			return nil
-		}
-		cfg := config.NewFromCluster(cluster)
-		if !cfg.Enabled || cfg.ConfigName == "" {
-			return nil
-		}
-		return []ctrl.Request{{NamespacedName: types.NamespacedName{
-			Namespace: cluster.Namespace, Name: cfg.ConfigName,
-		}}}
-	}
-
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.PgDoorman{}).
-		Watches(&cnpgv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(mapCluster)).
+		Watches(&cnpgv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.mapCluster)).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.mapSecret)).
 		Complete(r)
+}
+
+// mapCluster returns the CRs written for the Cluster, used or not: removing
+// the plugin must reach the CR although the Cluster no longer names it.
+func (r *RenderedConfigReconciler) mapCluster(ctx context.Context, obj client.Object) []ctrl.Request {
+	var list v1alpha1.PgDoormanList
+	if err := r.List(ctx, &list, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	var reqs []ctrl.Request
+	for i := range list.Items {
+		if list.Items[i].Spec.ClusterRef.Name == obj.GetName() {
+			reqs = append(reqs, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+		}
+	}
+	return reqs
 }
 
 // mapSecret returns the CRs that read the Secret or are rendered into it.

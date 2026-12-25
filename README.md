@@ -95,7 +95,9 @@ Without `passwordSecretRef` the plugin generates a `kubernetes.io/basic-auth`
 Secret named `my-cluster-doorman-auth` with a random password for the
 `doorman_auth` role — no secret material has to live in your manifests
 (GitOps-friendly). To rotate the password, delete the Secret: the plugin
-recreates it and CNPG syncs the role.
+recreates it and CNPG syncs the role. Pods receive the new password within about
+a minute. Until then a login of a user whose password is not cached yet can fail;
+open sessions are not affected.
 
 To bring your own password instead, create the Secret yourself and point
 `authQuery.passwordSecretRef` at it:
@@ -114,6 +116,11 @@ stringData:
   username: doorman_auth
   password: "generate-a-strong-password-here"
 ```
+
+The `username` must match `authQuery.user`, because CNPG applies the password
+only to that role. On a mismatch the `PgDoorman` reports `Rendered=False` with the
+reason `AuthSecretFailed`, and the pooler keeps its last config until you fix
+the Secret or the user.
 
 2. Create a CNPG `Cluster` that references the plugin:
 
@@ -224,6 +231,22 @@ by `postInitSQL`. A role created only through `managed.roles` does not exist yet
 at that point: run `GRANT CONNECT ON DATABASE postgres TO doorman_auth` as a
 superuser after CNPG has created it.
 
+#### Changing the auth role
+
+1. As a superuser, create the new role and grant it the same access:
+
+   ```sql
+   CREATE ROLE doorman_auth_new LOGIN NOINHERIT;
+   GRANT CONNECT ON DATABASE postgres TO doorman_auth_new;
+   GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth_new;
+   ```
+
+2. Add the role to `managed.roles` with the same `passwordSecret` and change
+   `authQuery.user`. The plugin updates the `username` in the Secret it generated
+   and keeps the password, then CNPG sets the password of the new role. If you
+   created the Secret yourself, change its `username` too.
+3. Remove the old role.
+
 See the [examples/](examples/) directory for more configuration samples.
 
 ### Connecting to pg_doorman
@@ -264,6 +287,17 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > `pooler is offline`, `pg_doorman_wrapper_config_stale` is `1`, and the
 > `Rendered` condition of the `PgDoorman` shows why the Secret cannot be
 > rendered. A deleted Secret is rendered again automatically.
+
+### Removing the plugin
+
+Point clients back to `<cluster>-rw` first. Then remove the plugin from
+`spec.plugins` (or set `enabled: false`) together with the pooler Service entry:
+CNPG deletes the Service and replaces the pods one by one without the sidecar.
+
+The `PgDoorman` then reports `Rendered=False` with the reason `NotInUse` and can
+be deleted. The `<cluster>-doorman-config` and `<cluster>-doorman-auth` Secrets
+stay until the Cluster is deleted: pods that are not replaced yet and
+`managed.roles` still use them. When you enable the plugin again, both are reused.
 
 ### What can delay a failover
 
