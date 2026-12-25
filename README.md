@@ -171,6 +171,8 @@ spec:
         - GRANT CONNECT ON DATABASE postgres TO doorman_auth
         # One transaction: PostgreSQL grants EXECUTE on new functions to
         # PUBLIC, so the function must never be visible before the REVOKE.
+        # No dollar quoting: CNPG passes the SQL in the container command,
+        # where Kubernetes turns $$ into $.
         - |
           BEGIN;
           CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
@@ -178,7 +180,7 @@ spec:
           SECURITY DEFINER
           SET search_path = pg_catalog, pg_temp
           LANGUAGE SQL
-          AS $$ SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1 $$;
+          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1';
           REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
           GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
           COMMIT;

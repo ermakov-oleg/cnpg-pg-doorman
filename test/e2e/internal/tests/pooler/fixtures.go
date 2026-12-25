@@ -31,14 +31,15 @@ func newAdminPasswordSecret(namespace, clusterName string) *corev1.Secret {
 
 // authQueryFunctionSQL mirrors the README Quick Start: the SECURITY DEFINER
 // function and its privileges are created in one transaction, so PUBLIC never
-// gets to execute it.
+// gets to execute it. No dollar quoting: CNPG passes the SQL in the container
+// command, where Kubernetes turns $$ into $.
 const authQueryFunctionSQL = `BEGIN;
 CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
 RETURNS TABLE (usename name, passwd text)
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 LANGUAGE SQL
-AS $$ SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1 $$;
+AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1';
 REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
 COMMIT;`
