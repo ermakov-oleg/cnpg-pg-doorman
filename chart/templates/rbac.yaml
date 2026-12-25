@@ -5,22 +5,26 @@ metadata:
     {{- include "cnpg-pg-doorman.labels" . | nindent 4 }}
   name: {{ include "cnpg-pg-doorman.fullname" . }}
 rules:
-  # Read PgDoorman CRDs (cached by controller-runtime)
+  # Watch PgDoorman CRDs (rendering controller); update manages the in-use finalizer
   - apiGroups: ["pg-doorman.cnpg.io"]
     resources: ["pgdoormen"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["pg-doorman.cnpg.io"]
+    resources: ["pgdoormen/status"]
+    verbs: ["update", "patch"]
+  # Watch Clusters: plugin parameters carry ports and the configName
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters"]
     verbs: ["get", "list", "watch"]
-  # Manage Roles in cluster namespaces (direct, no cache)
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles"]
-    verbs: ["get", "create", "update", "patch"]
-  # Manage RoleBindings in cluster namespaces (direct, no cache)
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["rolebindings"]
-    verbs: ["get", "create", "patch", "delete"]
-  # Allow delegating Secret reads to per-cluster Roles without RBAC escalation failure
+  # Render per-cluster config Secrets; the informer is label-scoped to
+  # cnpg.io/cluster, so unlabeled secrets are never cached or readable.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  # Events on PgDoorman for render failures
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

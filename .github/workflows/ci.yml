@@ -34,9 +34,9 @@ jobs:
         run: go vet ./...
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
-          version: v2.13.1
+          version: v2.16.0
 
   test:
     name: Unit Tests
@@ -104,6 +104,51 @@ jobs:
         with:
           name: e2e-diagnostics
           path: e2e-diagnostics/
+
+  chart:
+    name: Chart Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+      - name: Install Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+      - name: Verify chart
+        run: task verify-chart
+
+  e2e-helm:
+    name: E2E Helm Install
+    runs-on: ubuntu-latest
+    needs: [lint, test, chart]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+      - name: Install Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+      - name: Install KinD
+        run: |
+          KIND_VERSION=$(awk '/^  KIND_VERSION:/ {print $2}' Taskfile.yml)
+          curl -sSLo kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x kind && sudo mv kind /usr/local/bin/kind
+      - name: Run Helm E2E tests
+        run: task e2e-helm
+      - name: Print cluster state
+        if: failure()
+        run: |
+          helm status pg-doorman -n cnpg-system || true
+          kubectl get pods,clusters.postgresql.cnpg.io,pgdoormen -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+          kubectl logs -n cnpg-system deployment/pg-doorman --tail=200 || true
 
   # Manual bounds check: verifies the suite against the minimum supported
   # K8s/CNPG versions from the README (or any other combination).

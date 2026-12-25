@@ -2,19 +2,19 @@ version: 3
 
 vars:
   # renovate: datasource=github-releases depName=kubernetes-sigs/kind
-  KIND_VERSION: v0.32.0
+  KIND_VERSION: v0.33.0
   # renovate: datasource=docker depName=kindest/node
-  E2E_KUBERNETES_VERSION: v1.36.1
+  E2E_KUBERNETES_VERSION: v1.37.0
   KIND_CLUSTER_NAME: pg-doorman-e2e
   PLUGIN_IMAGE: pg-doorman-plugin:testing
   PLUGIN_NEXT_IMAGE: pg-doorman-plugin:testing-next
   WRAPPER_IMAGE: pg-doorman-wrapper:testing
   # renovate: datasource=github-releases depName=cert-manager/cert-manager
-  CERT_MANAGER_VERSION: v1.21.1
+  CERT_MANAGER_VERSION: v1.22.0
   # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.*)$
   CNPG_VERSION: "1.31.0"
   # renovate: datasource=go depName=sigs.k8s.io/controller-tools
-  CONTROLLER_GEN_VERSION: v0.21.0
+  CONTROLLER_GEN_VERSION: v0.23.0
   # renovate: datasource=go depName=sigs.k8s.io/kustomize/kustomize/v5
   KUSTOMIZE_VERSION: v5.8.3
 
@@ -134,6 +134,25 @@ tasks:
         -tags e2e
         -ginkgo.v
         ./...
+
+  verify-chart:
+    desc: Compare chart and manifest RBAC, check that a sidecar image change rolls the plugin
+    cmds:
+      - helm lint chart
+      - bash test/chart/verify.sh
+
+  e2e-helm:
+    desc: Install the chart in kind and run the smoke e2e specs against it
+    deps:
+      - load-images
+      - install-cert-manager
+      - install-cnpg
+    cmds:
+      - >
+        helm install pg-doorman chart --namespace cnpg-system --wait --timeout 5m
+        --set image.repository=pg-doorman-plugin --set image.tag=testing
+        --set sidecarImage.repository=pg-doorman-wrapper --set sidecarImage.tag=testing
+      - cd test/e2e && go test -v -count=1 -timeout 15m -tags e2e -ginkgo.v -ginkgo.label-filter=smoke ./...
 
   clean:
     desc: Clean up kind cluster
