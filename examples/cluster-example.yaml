@@ -13,6 +13,20 @@ spec:
         configName: "my-cluster-doorman"
 
   managed:
+    services:
+      additional:
+        # CNPG creates the pooler Service and adds its DNS names to the
+        # server certificate it issues.
+        - selectorType: rw
+          serviceTemplate:
+            metadata:
+              name: my-cluster-doorman-rw
+            spec:
+              ports:
+                - name: pooler
+                  port: 5432
+                  targetPort: 6432 # the poolerPort plugin parameter
+                  protocol: TCP
     roles:
       # CNPG keeps the doorman_auth password in sync with the Secret the
       # plugin generates (or your own), including rotation.

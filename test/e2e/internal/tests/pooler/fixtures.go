@@ -8,6 +8,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	pgdoormanv1alpha1 "github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
@@ -71,6 +72,29 @@ func newPgDoorman(namespace, name, clusterName string) *pgdoormanv1alpha1.PgDoor
 	}
 }
 
+// poolerServiceName returns the pooler Service name used by the README.
+func poolerServiceName(clusterName string) string {
+	return clusterName + "-doorman-rw"
+}
+
+// poolerService mirrors the README Quick Start: CNPG owns the pooler Service.
+func poolerService(clusterName string) cnpgv1.ManagedService {
+	return cnpgv1.ManagedService{
+		SelectorType: cnpgv1.ServiceSelectorTypeRW,
+		ServiceTemplate: cnpgv1.ServiceTemplateSpec{
+			ObjectMeta: cnpgv1.Metadata{Name: poolerServiceName(clusterName)},
+			Spec: corev1.ServiceSpec{
+				Ports: []corev1.ServicePort{{
+					Name:       "pooler",
+					Port:       5432,
+					TargetPort: intstr.FromInt32(6432),
+					Protocol:   corev1.ProtocolTCP,
+				}},
+			},
+		},
+	}
+}
+
 func newCluster(namespace, name, configName string) *cnpgv1.Cluster {
 	return &cnpgv1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{
@@ -99,6 +123,9 @@ func newCluster(namespace, name, configName string) *cnpgv1.Cluster {
 			// generates (no passwordSecretRef in the fixture CR), exercising
 			// the generation path end-to-end in every scenario.
 			Managed: &cnpgv1.ManagedConfiguration{
+				Services: &cnpgv1.ManagedServices{
+					Additional: []cnpgv1.ManagedService{poolerService(name)},
+				},
 				Roles: []cnpgv1.RoleConfiguration{
 					{
 						Name:    "doorman_auth",

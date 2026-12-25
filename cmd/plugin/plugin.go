@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/viper"
 	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/selection"
@@ -143,17 +142,6 @@ func NewCmd() *cobra.Command {
 					// secret in the cluster.
 					&corev1.Secret{}: {
 						Label: secretLabelSelector(),
-					},
-				},
-			},
-			Client: client.Options{
-				Cache: &client.CacheOptions{
-					// Disable cache for types read rarely and without
-					// cluster-wide list/watch RBAC.
-					DisableFor: []client.Object{
-						&rbacv1.Role{},
-						&rbacv1.RoleBinding{},
-						&corev1.Service{},
 					},
 				},
 			},
