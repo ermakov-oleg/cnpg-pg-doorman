@@ -134,6 +134,25 @@ jobs:
           [ -n "${{ inputs.cnpg_version }}" ] && ARGS="$ARGS CNPG_VERSION=${{ inputs.cnpg_version }}"
           task e2e $ARGS
 
+  release-build:
+    name: Release Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Install Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+      - name: Build images and manifest without publishing
+        run: |
+          task publish BUILD_OUTPUT=--output=type=cacheonly
+          task manifest
+
   publish:
     name: Publish Testing Images
     runs-on: ubuntu-latest
@@ -144,22 +163,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Install QEMU static binaries
-        uses: docker/setup-qemu-action@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Install Task
         uses: arduino/setup-task@v3.0.0
         with:
           repo-token: ${{ github.token }}
-      - name: Install Dagger
-        env:
-          # renovate: datasource=github-tags depName=dagger/dagger versioning=semver
-          DAGGER_VERSION: 0.21.8
-        run: |
-          curl -L https://dl.dagger.io/dagger/install.sh | BIN_DIR=$HOME/.local/bin sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
       - name: Publish images
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
           task publish
