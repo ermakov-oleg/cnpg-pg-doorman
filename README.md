@@ -188,6 +188,14 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > instance forever. Clients must implement reconnect-on-error; on reconnect the
 > Service routes them to the new primary.
 
+> **Missing configuration**: PostgreSQL starts and stays ready without the
+> pooler configuration. If the `<cluster>-doorman-config` Secret or the server
+> TLS Secret is missing or invalid when a pod starts, the pooler of that pod
+> stays offline and retries at least every 30 seconds. The sidecar logs
+> `pooler is offline`, `pg_doorman_wrapper_config_stale` is `1`, and the
+> `Rendered` condition of the `PgDoorman` shows why the Secret cannot be
+> rendered. A deleted Secret is rendered again automatically.
+
 ## Monitoring
 
 pg_doorman exposes Prometheus metrics on the `metricsPort` (default `9127`),

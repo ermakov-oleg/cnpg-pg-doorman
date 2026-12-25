@@ -8,6 +8,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	machineryapi "github.com/cloudnative-pg/machinery/pkg/api"
 	corev1 "k8s.io/api/core/v1"
+	apierrs "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -15,6 +16,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/wrapper"
@@ -372,4 +374,65 @@ func findCondition(conditions []metav1.Condition, condType string) *metav1.Condi
 		}
 	}
 	return nil
+}
+
+func getPgDoorman(t *testing.T, r *RenderedConfigReconciler) *v1alpha1.PgDoorman {
+	t.Helper()
+	var cr v1alpha1.PgDoorman
+	if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: crName}, &cr); err != nil {
+		t.Fatal(err)
+	}
+	return &cr
+}
+
+func TestLostRenderedSecretIsRecreatedWhileDeletionIsBlocked(t *testing.T) {
+	r := newReconciler(t, cluster(), pgDoorman(""))
+	reconcile(t, r)
+	if err := r.Delete(context.Background(), getPgDoorman(t, r)); err != nil {
+		t.Fatal(err)
+	}
+	lost := renderedSecret(t, r)
+	if err := r.Delete(context.Background(), lost); err != nil {
+		t.Fatal(err)
+	}
+
+	// The delete event of the rendered Secret has to reach its CR.
+	if reqs := r.mapSecret(context.Background(), lost); len(reqs) != 1 || reqs[0].Name != crName {
+		t.Fatalf("mapSecret = %v, want a request for %s", reqs, crName)
+	}
+	if res := reconcile(t, r); res.RequeueAfter == 0 {
+		t.Error("blocked deletion must requeue")
+	}
+	restored := renderedSecret(t, r)
+
+	// An unchanged Secret is not written again: its events must not loop.
+	reconcile(t, r)
+	if again := renderedSecret(t, r); again.ResourceVersion != restored.ResourceVersion {
+		t.Error("an unchanged rendered secret must not be rewritten")
+	}
+}
+
+func TestRenderedConditionReportsSecretWriteFailure(t *testing.T) {
+	// The informer does not see an unlabeled Secret, so the write fails with
+	// AlreadyExists.
+	r := newReconciler(t, cluster(), pgDoorman(""))
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if obj.GetName() != RenderedSecretName(clusterName) {
+				return c.Create(ctx, obj, opts...)
+			}
+			return apierrs.NewAlreadyExists(corev1.Resource("secrets"), obj.GetName())
+		},
+	})
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Namespace: ns, Name: crName},
+	})
+	if err == nil {
+		t.Fatal("expected the write error")
+	}
+	cond := findCondition(getPgDoorman(t, r).Status.Conditions, "Rendered")
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SecretWriteFailed" {
+		t.Errorf("Rendered condition = %+v, want False/SecretWriteFailed", cond)
+	}
 }

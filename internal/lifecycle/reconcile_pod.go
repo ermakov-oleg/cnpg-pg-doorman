@@ -80,11 +80,15 @@ func injectSidecar(spec *corev1.PodSpec, cfg *config.PluginConfiguration, cluste
 
 	// Mount the CNPG server certificate so pg_doorman can terminate TLS on the
 	// pooler port with the same identity clients already trust (sslrootcert).
+	// Secret volumes are optional: a missing required one would keep every
+	// container of the pod, PostgreSQL included, from starting. The wrapper
+	// waits for the files instead.
 	ensureVolume(spec, corev1.Volume{
 		Name: tlsVolumeName,
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName: serverTLSSecretName(cluster),
+				Optional:   ptr.To(true),
 			},
 		},
 	})
@@ -114,6 +118,7 @@ func injectSidecar(spec *corev1.PodSpec, cfg *config.PluginConfiguration, cluste
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName: cluster.Name + "-doorman-config",
+				Optional:   ptr.To(true),
 			},
 		},
 	})

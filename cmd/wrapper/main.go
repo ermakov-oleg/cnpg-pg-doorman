@@ -50,18 +50,10 @@ func main() {
 	specSource := filepath.Join(filepath.Dir(sourcePath), wrapper.BinarySpecKey)
 	syncer := wrapper.NewBinarySyncer(
 		specSource, wrapper.ImageBinaryPath, wrapper.RuntimeBinaryPath, runtime.GOARCH, logger)
-	appliedSpec, err := syncer.EnsureAtStartup(ctx)
+	appliedSpec, err := wrapper.WaitForInitialConfig(ctx, fw, syncer, logger)
 	if err != nil {
-		logger.Error("initial binary sync failed", "error", err)
-		os.Exit(1)
-	}
-
-	appliedSpec, err = wrapper.ApplyInitialConfig(ctx, fw, syncer, appliedSpec, logger)
-	if err != nil {
-		// The Secret volume is mounted before the container starts, and the
-		// image binary has already been retried: the config is genuinely broken.
-		logger.Error("initial config apply failed", "error", err)
-		os.Exit(1)
+		logger.Info("shutting down before pg_doorman was started")
+		return
 	}
 
 	procDone := make(chan struct{})
