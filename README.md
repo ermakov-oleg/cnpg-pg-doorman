@@ -305,10 +305,10 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > **Missing configuration**: PostgreSQL starts and stays ready without the
 > pooler configuration. If the `<cluster>-doorman-config` Secret or the server
 > TLS Secret is missing or invalid when a pod starts, the pooler of that pod
-> stays offline and retries at least every 30 seconds. The sidecar logs
-> `pooler is offline`, `pg_doorman_wrapper_config_stale` is `1`, and the
-> `Rendered` condition of the `PgDoorman` shows why the Secret cannot be
-> rendered. A deleted Secret is rendered again automatically.
+> stays offline and retries at least every 30 seconds. The pod and the cluster
+> look healthy, but the `PgDoorman` reports `PoolersReady=False` with the names of
+> the pods, and `Rendered` shows why the Secret cannot be rendered. See
+> [Is the pooler up?](#is-the-pooler-up). A deleted Secret is rendered again automatically.
 
 > **Rejected configuration**: the plugin tests every configuration with its own
 > pg_doorman binary before it updates the `<cluster>-doorman-config` Secret. If
@@ -469,6 +469,33 @@ and on its memory usage close to the limit (`container_memory_working_set_bytes`
 
 ## Monitoring
 
+### Is the pooler up?
+
+A pooler that is down does not make the pod NotReady: that would take a healthy
+PostgreSQL out of all Services. The state of the cluster therefore says nothing
+about the pooler. Look at the `PgDoorman` instead:
+
+```console
+$ kubectl get pgdoorman
+NAME                 RENDERED   POOLERS READY   AGE
+my-cluster-doorman   True       False           12d
+```
+
+The plugin asks every sidecar about its pooler every 30 seconds and sets the
+`PoolersReady` condition:
+
+| Status    | Meaning |
+| --------- | ------- |
+| `True`    | The poolers of all instances accept connections |
+| `False`   | At least one pooler is offline. The message names the pods and the reasons, and a Warning event is recorded |
+| `Unknown` | A sidecar does not answer, for example because its pod has no sidecar yet. A NetworkPolicy must allow port `8081` of the database pods from the namespace of the plugin |
+
+[examples/prometheusrule-example.yaml](examples/prometheusrule-example.yaml) has
+alerts for poolers that are down, configurations that are not applied, crashes
+and rejected clients. They use the metrics below and do not depend on the plugin.
+
+### Metrics
+
 pg_doorman exposes Prometheus metrics on the `metricsPort` (default `9127`),
 declared as the named container port `pgd-metrics` on the sidecar. The
 PodMonitor CNPG creates for the cluster scrapes only the postgres container —
@@ -477,7 +504,7 @@ add a separate scrape config for the pooler, e.g.
 
 The wrapper exposes its own metrics on the health port `8081` (`/metrics`,
 container port `pgd-wrapper`, scraped by the same example):
-`pg_doorman_wrapper_reloads_total{result}`, `pg_doorman_wrapper_process_restarts_total`
+`pg_doorman_wrapper_pooler_up`, `pg_doorman_wrapper_reloads_total{result}`, `pg_doorman_wrapper_process_restarts_total`
 and `pg_doorman_wrapper_config_stale`. Rendering state is reported on the
 `PgDoorman` resource itself: the `Rendered` condition, `status.observedGeneration`
 and Events (`kubectl describe pgd <name>`).

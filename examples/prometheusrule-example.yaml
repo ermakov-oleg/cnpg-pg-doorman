@@ -1,0 +1,51 @@
+# Alerts for the pooler. Requires the Prometheus Operator (PrometheusRule CRD) and
+# the metrics from podmonitor-example.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pg-doorman
+spec:
+  groups:
+    - name: pg-doorman
+      rules:
+        - alert: PgDoormanPoolerDown
+          expr: pg_doorman_wrapper_pooler_up == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The pooler of {{ $labels.namespace }}/{{ $labels.pod }} does not accept connections"
+            description: "PostgreSQL can be healthy at the same time. See the PoolersReady and Rendered conditions of the PgDoorman and the logs of the pg-doorman container."
+        - alert: PgDoormanConfigNotApplied
+          expr: pg_doorman_wrapper_config_stale == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The pooler of {{ $labels.namespace }}/{{ $labels.pod }} does not run on its current configuration or certificate"
+            description: "The sidecar could not apply the mounted files. The reason is in the logs of the pg-doorman container."
+        - alert: PgDoormanCrashing
+          expr: increase(pg_doorman_wrapper_process_restarts_total[15m]) > 2
+          labels:
+            severity: critical
+          annotations:
+            summary: "pg_doorman crashes repeatedly in {{ $labels.namespace }}/{{ $labels.pod }}"
+            description: "Every crash closes all client sessions of this pod. Kubernetes does not count these restarts."
+        # Client problems. Port scanners and wrong passwords also count, so adjust
+        # the thresholds to your traffic.
+        - alert: PgDoormanClientsRejected
+          expr: sum by (namespace, pod, reason) (rate(pg_doorman_listener_rejections_total[5m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The pooler of {{ $labels.namespace }}/{{ $labels.pod }} rejects clients: {{ $labels.reason }}"
+            description: "hba: no rule in general.pgHba allows the client. tls_required: the client does not use TLS. too_many_clients: general.maxConnections is reached."
+        - alert: PgDoormanLoginsFail
+          expr: sum by (namespace, pod, database) (rate(pg_doorman_auth_query_auth_total{result="failure"}[5m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Logins to {{ $labels.database }} fail in the pooler of {{ $labels.namespace }}/{{ $labels.pod }}"
+            description: "Clients use a wrong password, or the pooler cannot read the passwords from PostgreSQL."

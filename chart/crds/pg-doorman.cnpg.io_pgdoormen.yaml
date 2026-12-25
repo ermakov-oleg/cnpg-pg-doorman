@@ -24,6 +24,9 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Rendered")].status
       name: Rendered
       type: string
+    - jsonPath: .status.conditions[?(@.type=="PoolersReady")].status
+      name: Poolers Ready
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -270,7 +273,9 @@ spec:
               conditions:
                 description: |-
                   Conditions describe the rendering state. The Rendered condition is True
-                  when the current generation was rendered into the config Secret.
+                  when the current generation was rendered into the config Secret. The
+                  PoolersReady condition is False while the pooler of an instance does not
+                  accept connections.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
