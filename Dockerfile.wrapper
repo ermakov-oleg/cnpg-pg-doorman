@@ -18,5 +18,9 @@ FROM ghcr.io/ozontech/pg_doorman:v3.11.0@sha256:b4c32c60e4267bbfe5ddd138c53a16e9
 FROM gcr.io/distroless/cc-debian13:debug-nonroot@sha256:c366020d90478ea2a9deee4bc99aac7517a43728d717cf3b5e1c9b61a996b68f
 COPY --from=doorman /usr/bin/pg_doorman /usr/bin/pg_doorman
 COPY --from=go-builder /doorman-wrapper /usr/local/bin/doorman-wrapper
+# An in-place upgrade starts the new pg_doorman in the working directory of the
+# old one. The sidecar runs as the postgres user, which cannot enter the home
+# directory that the base image uses.
+WORKDIR /
 ENV RUST_LOG=info
 ENTRYPOINT ["/usr/local/bin/doorman-wrapper"]
