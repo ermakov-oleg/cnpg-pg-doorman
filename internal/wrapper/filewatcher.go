@@ -47,8 +47,6 @@ func NewFileWatcher(
 }
 
 // ApplyInitial materializes the initial config before pg_doorman starts.
-// The kubelet does not start the container without the Secret volume, so the
-// source file is always present.
 func (w *FileWatcher) ApplyInitial(ctx context.Context) error {
 	data, err := os.ReadFile(w.sourcePath)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -93,4 +94,60 @@ func TestApplyInitialConfigFailsWhenAlreadyOnImageBinary(t *testing.T) {
 	if _, err := ApplyInitialConfig(context.Background(), fw, syncer, nil, testLogger()); err == nil {
 		t.Fatal("expected an error when the image binary also rejects the config")
 	}
+}
+
+func TestWaitForInitialConfigRetriesUntilConfigIsUsable(t *testing.T) {
+	startupRetryInterval = time.Millisecond
+	t.Cleanup(func() { startupRetryInterval = initialBackoff })
+
+	fw, syncer, runtimeBin := newStartupFixture(t, "image", "image")
+	if err := os.Remove(fw.sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	// The source appears after a few attempts and is rejected once.
+	accept := fw.testConfig
+	rejected := false
+	fw.testConfig = func(ctx context.Context, path string) error {
+		if !rejected {
+			rejected = true
+			return errors.New("config rejected")
+		}
+		return accept(ctx, path)
+	}
+	time.AfterFunc(20*time.Millisecond, func() { _ = AtomicWrite(fw.sourcePath, []byte(fwOldConfig)) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := WaitForInitialConfig(ctx, fw, syncer, testLogger()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !rejected {
+		t.Error("the rejected config must be retried")
+	}
+	if data, _ := os.ReadFile(fw.runtimePath); string(data) != fwOldConfig {
+		t.Errorf("runtime config = %q, want it materialized", data)
+	}
+	if _, err := os.Stat(runtimeBin); err != nil {
+		t.Errorf("runtime binary must be installed: %v", err)
+	}
+	if got := testutil.ToFloat64(ConfigStale); got != 0 {
+		t.Errorf("config_stale = %v, want 0 once applied", got)
+	}
+}
+
+func TestWaitForInitialConfigStopsWithContext(t *testing.T) {
+	fw, syncer, _ := newStartupFixture(t, "image", "image")
+	if err := os.Remove(fw.sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	if _, err := WaitForInitialConfig(ctx, fw, syncer, testLogger()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the context error", err)
+	}
+	if got := testutil.ToFloat64(ConfigStale); got != 1 {
+		t.Errorf("config_stale = %v, want 1 while the pooler is offline", got)
+	}
+	ConfigStale.Set(0)
 }

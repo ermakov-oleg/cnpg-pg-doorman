@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -69,8 +70,6 @@ type RenderedConfigReconciler struct {
 
 // Reconcile renders the config for one PgDoorman.
 func (r *RenderedConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	var pgDoorman v1alpha1.PgDoorman
 	if err := r.Get(ctx, req.NamespacedName, &pgDoorman); err != nil {
 		// Deleted CR: the rendered Secret intentionally stays (ownerReference
@@ -93,7 +92,19 @@ func (r *RenderedConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	inUse := clusterExists && config.NewFromCluster(&cluster).ConfigName == pgDoorman.Name
 
 	if !pgDoorman.DeletionTimestamp.IsZero() {
-		return r.reconcileDeletion(ctx, &pgDoorman, inUse)
+		if !inUse {
+			return ctrl.Result{}, r.releaseFinalizer(ctx, &pgDoorman)
+		}
+		// Keep rendering while a Cluster uses the CR: new pods still need the
+		// config. Requeue, because an event of a Cluster that stops using this
+		// CR is not mapped back to it.
+		r.eventf(&pgDoorman, "DeletionBlocked",
+			"PgDoorman is still referenced by cluster %q", pgDoorman.Spec.ClusterRef.Name)
+		result, err := r.reconcileConfig(ctx, &pgDoorman, &cluster)
+		if err == nil && result.RequeueAfter == 0 {
+			result.RequeueAfter = requeueAfter
+		}
+		return result, err
 	}
 	if err := r.ensureFinalizer(ctx, &pgDoorman, inUse); err != nil {
 		return ctrl.Result{}, err
@@ -104,55 +115,67 @@ func (r *RenderedConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
 	}
 
-	cfg := config.NewFromCluster(&cluster)
+	return r.reconcileConfig(ctx, &pgDoorman, &cluster)
+}
+
+// reconcileConfig renders the config of the Cluster into its Secret and
+// reports the outcome in the Rendered condition.
+func (r *RenderedConfigReconciler) reconcileConfig(
+	ctx context.Context,
+	pgDoorman *v1alpha1.PgDoorman,
+	cluster *cnpgv1.Cluster,
+) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+
+	cfg := config.NewFromCluster(cluster)
 	if !cfg.Enabled || cfg.ConfigName != pgDoorman.Name {
 		// The cluster does not (or no longer does) use this CR.
 		return ctrl.Result{}, nil
 	}
 	if err := cfg.Validate(); err != nil {
-		r.eventf(&pgDoorman, "InvalidPluginConfig", "plugin parameters invalid: %v", err)
-		return ctrl.Result{}, r.setRendered(ctx, &pgDoorman, false, "InvalidPluginConfig", err.Error())
+		r.eventf(pgDoorman, "InvalidPluginConfig", "plugin parameters invalid: %v", err)
+		return ctrl.Result{}, r.setRendered(ctx, pgDoorman, false, "InvalidPluginConfig", err.Error())
 	}
 
 	spec, generatedUser, err := specs.DefaultAuthSecretRefs(&pgDoorman.Spec)
 	if err != nil {
-		r.eventf(&pgDoorman, "InvalidSpec", "%v", err)
-		return ctrl.Result{}, r.setRendered(ctx, &pgDoorman, false, "InvalidSpec", err.Error())
+		r.eventf(pgDoorman, "InvalidSpec", "%v", err)
+		return ctrl.Result{}, r.setRendered(ctx, pgDoorman, false, "InvalidSpec", err.Error())
 	}
 	if generatedUser != "" {
-		if err := r.ensureGeneratedAuthSecret(ctx, &cluster, generatedUser); err != nil {
-			r.eventf(&pgDoorman, "AuthSecretFailed", "%v", err)
+		if err := r.ensureGeneratedAuthSecret(ctx, cluster, generatedUser); err != nil {
+			r.eventf(pgDoorman, "AuthSecretFailed", "%v", err)
 			logger.Error(err, "generated auth secret", "cluster", cluster.Name)
-			if statusErr := r.setRendered(ctx, &pgDoorman, false, "AuthSecretFailed", err.Error()); statusErr != nil {
+			if statusErr := r.setRendered(ctx, pgDoorman, false, "AuthSecretFailed", err.Error()); statusErr != nil {
 				return ctrl.Result{}, statusErr
 			}
 			return ctrl.Result{RequeueAfter: requeueAfter}, nil
 		}
 	}
 
-	if err := r.validateSecretOwnership(ctx, &pgDoorman, spec, cluster.Name); err != nil {
-		r.eventf(&pgDoorman, "SecretNotAllowed", "%v", err)
+	if err := r.validateSecretOwnership(ctx, pgDoorman, spec, cluster.Name); err != nil {
+		r.eventf(pgDoorman, "SecretNotAllowed", "%v", err)
 		logger.Error(err, "refusing to render config", "cluster", cluster.Name)
-		if statusErr := r.setRendered(ctx, &pgDoorman, false, "SecretNotAllowed", err.Error()); statusErr != nil {
+		if statusErr := r.setRendered(ctx, pgDoorman, false, "SecretNotAllowed", err.Error()); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
 	}
 
-	data, generatedAdmin, err := r.render(ctx, spec, pgDoorman.Namespace, &cluster, cfg)
+	data, generatedAdmin, err := r.render(ctx, spec, pgDoorman.Namespace, cluster, cfg)
 	if err != nil {
-		r.eventf(&pgDoorman, "RenderFailed", "%v", err)
+		r.eventf(pgDoorman, "RenderFailed", "%v", err)
 		logger.Error(err, "config render failed", "cluster", cluster.Name)
-		if statusErr := r.setRendered(ctx, &pgDoorman, false, "RenderFailed", err.Error()); statusErr != nil {
+		if statusErr := r.setRendered(ctx, pgDoorman, false, "RenderFailed", err.Error()); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
 	}
 
-	if err := r.upsertSecret(ctx, &cluster, data, generatedAdmin, cfg.InPlaceUpgrades); err != nil {
-		return ctrl.Result{}, err
+	if err := r.upsertSecret(ctx, cluster, data, generatedAdmin, cfg.InPlaceUpgrades); err != nil {
+		return ctrl.Result{}, errors.Join(err, r.setRendered(ctx, pgDoorman, false, "SecretWriteFailed", err.Error()))
 	}
-	return ctrl.Result{}, r.setRendered(ctx, &pgDoorman, true, "Rendered",
+	return ctrl.Result{}, r.setRendered(ctx, pgDoorman, true, "Rendered",
 		fmt.Sprintf("generation %d rendered into secret %s", pgDoorman.Generation, RenderedSecretName(cluster.Name)))
 }
 
@@ -189,24 +212,14 @@ func (r *RenderedConfigReconciler) setRendered(
 	return r.Status().Update(ctx, pgDoorman)
 }
 
-// reconcileDeletion releases the finalizer only when no live Cluster
-// references the CR anymore; otherwise the deletion stays blocked.
-func (r *RenderedConfigReconciler) reconcileDeletion(
-	ctx context.Context,
-	pgDoorman *v1alpha1.PgDoorman,
-	inUse bool,
-) (ctrl.Result, error) {
+// releaseFinalizer lets a CR that no live Cluster references be deleted.
+func (r *RenderedConfigReconciler) releaseFinalizer(ctx context.Context, pgDoorman *v1alpha1.PgDoorman) error {
 	if !controllerutil.ContainsFinalizer(pgDoorman, Finalizer) {
-		return ctrl.Result{}, nil
-	}
-	if inUse {
-		r.eventf(pgDoorman, "DeletionBlocked",
-			"PgDoorman is still referenced by cluster %q", pgDoorman.Spec.ClusterRef.Name)
-		return ctrl.Result{RequeueAfter: requeueAfter}, nil
+		return nil
 	}
 	patch := client.MergeFrom(pgDoorman.DeepCopy())
 	controllerutil.RemoveFinalizer(pgDoorman, Finalizer)
-	return ctrl.Result{}, r.Patch(ctx, pgDoorman, patch)
+	return r.Patch(ctx, pgDoorman, patch)
 }
 
 // ensureFinalizer keeps the in-use finalizer in sync with the reference.
@@ -449,7 +462,9 @@ func (r *RenderedConfigReconciler) eventf(obj client.Object, reason, format stri
 
 // SetupWithManager wires the controller: reconciles on PgDoorman changes,
 // on Cluster changes (plugin parameters carry ports and the configName), and
-// on referenced Secret changes (password rotation re-renders immediately).
+// on Secret changes: referenced ones (password rotation re-renders
+// immediately) and the rendered one (a lost or edited Secret is restored; an
+// unchanged one is not written, so our own writes do not loop).
 func (r *RenderedConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	mapCluster := func(ctx context.Context, obj client.Object) []ctrl.Request {
 		cluster, ok := obj.(*cnpgv1.Cluster)
@@ -465,34 +480,36 @@ func (r *RenderedConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}}}
 	}
 
-	mapSecret := func(ctx context.Context, obj client.Object) []ctrl.Request {
-		var list v1alpha1.PgDoormanList
-		if err := r.List(ctx, &list, client.InNamespace(obj.GetNamespace())); err != nil {
-			return nil
-		}
-		var reqs []ctrl.Request
-		for i := range list.Items {
-			// Generated-secret events must re-render too; a conflicting spec
-			// falls back to the raw refs.
-			spec := &list.Items[i].Spec
-			if normalized, _, err := specs.DefaultAuthSecretRefs(spec); err == nil {
-				spec = normalized
-			}
-			for _, name := range specs.CollectSecretNames(spec) {
-				if name == obj.GetName() {
-					reqs = append(reqs, ctrl.Request{NamespacedName: types.NamespacedName{
-						Namespace: list.Items[i].Namespace, Name: list.Items[i].Name,
-					}})
-					break
-				}
-			}
-		}
-		return reqs
-	}
-
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.PgDoorman{}).
 		Watches(&cnpgv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(mapCluster)).
-		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(mapSecret)).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.mapSecret)).
 		Complete(r)
+}
+
+// mapSecret returns the CRs that read the Secret or are rendered into it.
+func (r *RenderedConfigReconciler) mapSecret(ctx context.Context, obj client.Object) []ctrl.Request {
+	var list v1alpha1.PgDoormanList
+	if err := r.List(ctx, &list, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	var reqs []ctrl.Request
+	for i := range list.Items {
+		// Generated-secret events must re-render too; a conflicting spec
+		// falls back to the raw refs.
+		spec := &list.Items[i].Spec
+		if normalized, _, err := specs.DefaultAuthSecretRefs(spec); err == nil {
+			spec = normalized
+		}
+		names := append(specs.CollectSecretNames(spec), RenderedSecretName(spec.ClusterRef.Name))
+		for _, name := range names {
+			if name == obj.GetName() {
+				reqs = append(reqs, ctrl.Request{NamespacedName: types.NamespacedName{
+					Namespace: list.Items[i].Namespace, Name: list.Items[i].Name,
+				}})
+				break
+			}
+		}
+	}
+	return reqs
 }
