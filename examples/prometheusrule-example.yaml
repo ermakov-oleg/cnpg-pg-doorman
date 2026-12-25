@@ -40,7 +40,7 @@ spec:
             severity: warning
           annotations:
             summary: "The pooler of {{ $labels.namespace }}/{{ $labels.pod }} rejects clients: {{ $labels.reason }}"
-            description: "hba: no rule in general.pgHba allows the client. tls_required: the client does not use TLS. too_many_clients: general.maxConnections is reached."
+            description: "hba: no rule in general.pgHBA allows the client. tls_required: the client does not use TLS. too_many_clients: general.maxConnections is reached."
         - alert: PgDoormanLoginsFail
           expr: sum by (namespace, pod, database) (rate(pg_doorman_auth_query_auth_total{result="failure"}[5m])) > 0.1
           for: 10m
