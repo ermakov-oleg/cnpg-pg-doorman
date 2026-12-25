@@ -41,8 +41,8 @@ func TestGenerate_MinimalAuthQuery(t *testing.T) {
 	if *cfg.General.WorkerThreads != 4 {
 		t.Errorf("expected 4 worker threads, got %d", *cfg.General.WorkerThreads)
 	}
-	if *cfg.General.MaxConnections != 8192 {
-		t.Errorf("expected 8192 max connections, got %d", *cfg.General.MaxConnections)
+	if *cfg.General.MaxConnections != 2000 {
+		t.Errorf("expected 2000 max connections, got %d", *cfg.General.MaxConnections)
 	}
 
 	pool, ok := cfg.Pools["app"]

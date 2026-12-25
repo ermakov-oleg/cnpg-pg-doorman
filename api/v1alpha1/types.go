@@ -101,9 +101,9 @@ type UserSpec struct {
 
 // GeneralSpec defines general pg_doorman settings.
 type GeneralSpec struct {
-	// MaxConnections is the maximum number of connections (default: 8192).
+	// MaxConnections is the maximum number of connections (default: 2000).
 	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:default=8192
+	// +kubebuilder:default=2000
 	// +optional
 	MaxConnections *int `json:"maxConnections,omitempty"`
 

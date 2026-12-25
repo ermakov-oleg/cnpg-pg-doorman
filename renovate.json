@@ -4,6 +4,9 @@
     "config:recommended",
     "docker:pinDigests"
   ],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
   "customManagers": [
     {
       "customType": "regex",
@@ -18,6 +21,17 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "controller-runtime builds only against the matching k8s.io minor version",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "sigs.k8s.io/controller-runtime"
+      ],
+      "groupName": "kubernetes go modules"
+    },
     {
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/ozontech/pg_doorman"],
