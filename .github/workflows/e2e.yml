@@ -1,0 +1,78 @@
+name: E2E
+
+# The full e2e suite in kind. Called by CI and by the supported versions check.
+on:
+  workflow_call:
+    inputs:
+      kubernetes_version:
+        description: "kindest/node version, the Taskfile default when empty"
+        type: string
+        default: ""
+      cnpg_version:
+        description: "CNPG version, the Taskfile default when empty"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      # The action's default kind binary can be too old for the kindest/node
+      # image from the Taskfile (containerd config version mismatch), so the
+      # version comes from the same Taskfile vars.
+      - name: Install KinD
+        run: |
+          KIND_VERSION=$(awk '/^  KIND_VERSION:/ {print $2}' Taskfile.yml)
+          curl -sSLo kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x kind && sudo mv kind /usr/local/bin/kind
+          kind version
+
+      # Single source of tool versions: Taskfile.yml vars (tracked by renovate).
+      - name: Run E2E tests
+        env:
+          KUBERNETES_VERSION: ${{ inputs.kubernetes_version }}
+          CNPG_VERSION: ${{ inputs.cnpg_version }}
+        run: |
+          args=()
+          [ -z "$KUBERNETES_VERSION" ] || args+=("E2E_KUBERNETES_VERSION=$KUBERNETES_VERSION")
+          [ -z "$CNPG_VERSION" ] || args+=("CNPG_VERSION=$CNPG_VERSION")
+          task e2e "${args[@]}"
+
+      - name: Dump cluster state
+        if: failure()
+        run: |
+          mkdir -p e2e-diagnostics
+          kubectl get pods -A -o wide > e2e-diagnostics/pods.txt 2>&1 || true
+          kubectl get events -A --sort-by=.lastTimestamp > e2e-diagnostics/events.txt 2>&1 || true
+          kubectl get clusters.postgresql.cnpg.io -A -o yaml > e2e-diagnostics/clusters.yaml 2>&1 || true
+          kubectl get pgdoormen -A -o yaml > e2e-diagnostics/pgdoormen.yaml 2>&1 || true
+          kubectl describe pods -A > e2e-diagnostics/describe-pods.txt 2>&1 || true
+          kubectl logs -n cnpg-system deployment/pg-doorman --all-containers --tail=-1 > e2e-diagnostics/plugin.log 2>&1 || true
+          kubectl logs -n cnpg-system deployment/cnpg-controller-manager --tail=5000 > e2e-diagnostics/cnpg-operator.log 2>&1 || true
+          for pod in $(kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | grep -v -E '^(kube-system|local-path-storage|cert-manager)/'); do
+            ns=${pod%%/*}; name=${pod##*/}
+            kubectl logs -n "$ns" "$name" -c pg-doorman --tail=-1 > "e2e-diagnostics/sidecar-$ns-$name.log" 2>/dev/null || true
+          done
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-diagnostics${{ inputs.kubernetes_version && format('-{0}', inputs.kubernetes_version) }}
+          path: e2e-diagnostics/

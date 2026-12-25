@@ -8,21 +8,25 @@ permissions: read-all
 
 jobs:
   gate:
-    name: Lint & Unit Tests
+    name: Check CI of the released commit
     runs-on: ubuntu-latest
+    permissions:
+      checks: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: Run go vet
-        run: go vet ./...
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.13.1
-      - name: Run unit tests
-        run: go test ./internal/... -race
+      - name: Require successful checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          failed=0
+          for check in "CI / Lint" "CI / Unit Tests" "CI / Chart Checks" \
+            "CI / E2E Tests / Run" "CI / E2E Helm Install" "CI / Vulnerability Scan"; do
+            result=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+              -f check_name="$check" -f filter=latest \
+              --jq '.check_runs[0].conclusion // "missing"')
+            echo "$check: $result"
+            [ "$result" = success ] || failed=1
+          done
+          exit "$failed"
 
   release-publish-artifacts:
     runs-on: ubuntu-latest

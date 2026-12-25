@@ -1,0 +1,58 @@
+name: Supported Versions
+
+# Runs the e2e suite against the versions documented in the README. A manual run
+# with inputs tests that combination only.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      kubernetes_version:
+        description: "kindest/node version, e.g. v1.34.11"
+        required: false
+        default: ""
+      cnpg_version:
+        description: "CNPG version, e.g. 1.31.0"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  minimum:
+    name: Minimum versions
+    if: inputs.kubernetes_version == '' && inputs.cnpg_version == ''
+    uses: ./.github/workflows/e2e.yml
+    with:
+      # Keep in sync with the README prerequisites and kubeVersion of the chart.
+      kubernetes_version: v1.33.12
+      cnpg_version: "1.31.0"
+
+  current:
+    name: Current versions
+    if: inputs.kubernetes_version == '' && inputs.cnpg_version == ''
+    uses: ./.github/workflows/e2e.yml
+
+  requested:
+    name: Requested versions
+    if: inputs.kubernetes_version != '' || inputs.cnpg_version != ''
+    uses: ./.github/workflows/e2e.yml
+    with:
+      kubernetes_version: ${{ inputs.kubernetes_version }}
+      cnpg_version: ${{ inputs.cnpg_version }}
+
+  scan:
+    name: Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+      - name: Scan the binaries and images
+        run: task scan

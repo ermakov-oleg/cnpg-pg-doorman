@@ -43,7 +43,7 @@ The plugin consists of two components:
 
 ## Prerequisites
 
-- Kubernetes 1.29+ (requires [native sidecar containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) support)
+- Kubernetes 1.33+, the oldest version [tested with CloudNativePG 1.31](https://cloudnative-pg.io/documentation/current/supported_releases/)
 - [CloudNativePG](https://cloudnative-pg.io/) 1.31+
 - [cert-manager](https://cert-manager.io/)
 
@@ -483,7 +483,12 @@ task verify-chart
 
 # Test a chart install in kind
 task e2e-helm
+
+# Check the binaries and images for known vulnerabilities (requires Docker)
+task scan
 ```
+
+[docs/releasing.md](docs/releasing.md) describes what a release must pass.
 
 ## License
 
