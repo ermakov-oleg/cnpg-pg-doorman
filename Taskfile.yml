@@ -14,6 +14,8 @@ vars:
   CERT_MANAGER_VERSION: v1.22.0
   # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.*)$
   CNPG_VERSION: "1.31.0"
+  # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
+  E2E_POSTGRES_VERSION: 18.7-system-trixie
   # renovate: datasource=go depName=sigs.k8s.io/controller-tools
   CONTROLLER_GEN_VERSION: v0.23.0
   # renovate: datasource=go depName=sigs.k8s.io/kustomize/kustomize/v5
@@ -158,7 +160,8 @@ tasks:
       - deploy-plugin
     cmds:
       - >
-        cd test/e2e && go test -v -timeout 60m
+        cd test/e2e && E2E_POSTGRES_IMAGE=ghcr.io/cloudnative-pg/postgresql:{{.E2E_POSTGRES_VERSION}}
+        go test -v -timeout 60m
         -tags e2e
         -ginkgo.v -ginkgo.label-filter='{{.E2E_LABELS}}'
         ./...
@@ -180,7 +183,9 @@ tasks:
         helm install pg-doorman chart --namespace cnpg-system --wait --timeout 5m
         --set image.repository=pg-doorman-plugin --set image.tag=testing
         --set sidecarImage.repository=pg-doorman-wrapper --set sidecarImage.tag=testing
-      - cd test/e2e && go test -v -count=1 -timeout 15m -tags e2e -ginkgo.v -ginkgo.label-filter=smoke ./...
+      - >
+        cd test/e2e && E2E_POSTGRES_IMAGE=ghcr.io/cloudnative-pg/postgresql:{{.E2E_POSTGRES_VERSION}}
+        go test -v -count=1 -timeout 15m -tags e2e -ginkgo.v -ginkgo.label-filter=smoke ./...
 
   clean:
     desc: Clean up kind cluster

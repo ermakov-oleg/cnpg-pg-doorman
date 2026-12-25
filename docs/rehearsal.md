@@ -4,7 +4,7 @@ This exercise shows how the pooler behaves in your environment before applicatio
 
 ## 1. Record the versions
 
-The e2e tests of a release cover the minimum versions from the [README](../README.md#prerequisites) and the current ones from [Taskfile.yml](../Taskfile.yml) (`E2E_KUBERNETES_VERSION`, `CNPG_VERSION`). The pg_doorman version is part of the sidecar image. Write down what you run:
+The e2e tests of a release cover the minimum versions from the [README](../README.md#prerequisites) and the current ones from [Taskfile.yml](../Taskfile.yml) (`E2E_KUBERNETES_VERSION`, `CNPG_VERSION`, `E2E_POSTGRES_VERSION`). The pg_doorman version is part of the sidecar image. Write down what you run:
 
 ```bash
 kubectl version
@@ -26,7 +26,7 @@ kubectl apply -f examples/rehearsal/load.yaml
 kubectl wait pod/load-client --for=condition=Ready --timeout=3m
 ```
 
-Change the resources, the storage class, `max_connections` and the pool sizes to the values you plan for production.
+Change the PostgreSQL image, the resources, the storage class, `max_connections` and the pool sizes to the values you plan for production.
 
 `Rendered` only means that the configuration was written. Check fresh logins and writes through both Services:
 
