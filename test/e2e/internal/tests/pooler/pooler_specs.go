@@ -834,6 +834,17 @@ var _ = Describe("pg_doorman pooler", func() {
 				g.Expect(strings.TrimSpace(stdout)).To(Equal("1"))
 			}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		}
+		expectPoolersReady := func(status metav1.ConditionStatus, message string) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var cr pgdoormanv1alpha1.PgDoorman
+				g.Expect(cl.Get(ctx, types.NamespacedName{Name: configName, Namespace: ns.Name}, &cr)).To(Succeed())
+				cond := meta.FindStatusCondition(cr.Status.Conditions, "PoolersReady")
+				g.Expect(cond).NotTo(BeNil())
+				g.Expect(cond.Status).To(Equal(status), cond.Message)
+				g.Expect(cond.Message).To(ContainSubstring(message))
+			}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+		}
 		renderedKey := types.NamespacedName{Name: clusterName + "-doorman-config", Namespace: ns.Name}
 		deleteSecret := func(name string) {
 			GinkgoHelper()
@@ -848,10 +859,13 @@ var _ = Describe("pg_doorman pooler", func() {
 			"the config must not be rendered without its input Secret")
 		expectDirectAccess(podByRole("primary"))
 		expectDirectAccess(podByRole("replica"))
+		expectPoolersReady(metav1.ConditionFalse, podByRole("primary")+": no valid configuration")
+		expectPoolersReady(metav1.ConditionFalse, podByRole("replica")+": no valid configuration")
 
 		By("creating the missing Secret and waiting for the pooler to come up")
 		Expect(cl.Create(ctx, newPasswordSecret(ns.Name, secretName, clusterName, "first"))).To(Succeed())
 		expectPooler(podByRole("primary"))
+		expectPoolersReady(metav1.ConditionTrue, "all 2 instances")
 
 		By("deleting the PgDoorman and the rendered Secret: the Secret is restored")
 		Expect(cl.Delete(ctx, &pgdoormanv1alpha1.PgDoorman{
@@ -884,10 +898,12 @@ var _ = Describe("pg_doorman pooler", func() {
 		expectClusterReady()
 		expectDirectAccess(replicaKey.Name)
 		Expect(getSidecarLogs(ctx, clientset, ns.Name, replicaKey.Name)).To(ContainSubstring("pooler is offline"))
+		expectPoolersReady(metav1.ConditionFalse, replicaKey.Name+": no valid configuration")
 
 		By("restoring the input Secret and waiting for the pooler on the new pod")
 		Expect(cl.Create(ctx, newPasswordSecret(ns.Name, secretName, clusterName, "second"))).To(Succeed())
 		expectPooler(replicaKey.Name)
+		expectPoolersReady(metav1.ConditionTrue, "all 2 instances")
 	})
 
 	// Test 18: verify-full through the pooler Service survives a certificate rotation

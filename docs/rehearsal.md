@@ -60,6 +60,7 @@ With the Prometheus Operator, apply [examples/podmonitor-example.yaml](../exampl
 | Clients and connections to PostgreSQL | `sum by (status) (pg_doorman_pools_clients)`, `sum by (status) (pg_doorman_pools_servers)` |
 | Errors | `sum by (sqlstate) (rate(pg_doorman_pools_errors_total[5m]))` |
 | Rejected clients | `sum by (reason) (rate(pg_doorman_listener_rejections_total[5m]))` |
+| Pooler does not accept connections | `pg_doorman_wrapper_pooler_up == 0` |
 | Configuration not applied | `pg_doorman_wrapper_config_stale == 1` |
 | Restarts of the pg_doorman process | `increase(pg_doorman_wrapper_process_restarts_total[15m]) > 0` |
 | Memory and CPU of the sidecar | `container_memory_working_set_bytes{container="pg-doorman"}`, `rate(container_cpu_usage_seconds_total{container="pg-doorman"}[5m])` |

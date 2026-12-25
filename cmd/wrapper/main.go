@@ -47,6 +47,7 @@ func main() {
 
 	// The kubelet liveness probe targets this endpoint: it reflects wrapper
 	// liveness only, never pg_doorman state (see internal/lifecycle).
+	wrapper.Registry.MustRegister(wrapper.NewPoolerUpGauge(wrapper.RuntimeConfigPath))
 	go serveHealth(healthPort, logger)
 
 	proc := wrapper.NewProcess(wrapper.RuntimeConfigPath, logger)
@@ -97,6 +98,7 @@ func serveHealth(port int, logger *slog.Logger) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintln(w, "ok")
 	})
+	mux.Handle(wrapper.PoolerStatusPath, wrapper.PoolerStatusHandler(wrapper.RuntimeConfigPath))
 	mux.Handle("/metrics", wrapper.MetricsHandler())
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
