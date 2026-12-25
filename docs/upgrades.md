@@ -31,7 +31,13 @@ The plugin renders the configuration, and the wrapper in the sidecar applies it.
 
    With this annotation CNPG does not replace pods because of a changed pod specification. A pod that is created for another reason, such as a node drain or a new PostgreSQL image, still gets the new sidecar. To exclude that too, set the `sidecarImage` plugin parameter to the image the cluster runs now.
 
-2. Upgrade the plugin.
+2. Update the CRD, then upgrade the plugin. Helm installs the CRD only once and never updates it:
+
+   ```bash
+   helm show crds oci://ghcr.io/ermakov-oleg/charts/cnpg-pg-doorman --version <new version> | kubectl apply --server-side --force-conflicts -f -
+   ```
+
+   With `manifest.yaml` the CRD is updated together with the plugin.
 
 3. Release one cluster: remove the annotation, and the `sidecarImage` parameter if you set it.
 
@@ -61,3 +67,5 @@ spec:
 ```
 
 For the whole installation, hold the clusters back as above, install the previous plugin release and release the clusters one by one.
+
+Save the `PgDoorman` resources before you apply an older CRD (`kubectl get pgdoorman -A -o yaml`): Kubernetes drops the fields that the older CRD does not know when a resource is written the next time. Apply the CRD after the older plugin, and never delete the CRD, because that deletes all `PgDoorman` resources.

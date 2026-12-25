@@ -148,6 +148,12 @@ func injectSidecar(spec *corev1.PodSpec, cfg *config.PluginConfiguration, cluste
 				ContainerPort: int32(cfg.MetricsPort), //nolint:gosec // validated to 1..65535
 				Protocol:      corev1.ProtocolTCP,
 			},
+			{
+				// Named, so that a PodMonitor can scrape the wrapper metrics.
+				Name:          "pgd-wrapper",
+				ContainerPort: config.WrapperHealthPort,
+				Protocol:      corev1.ProtocolTCP,
+			},
 		},
 		Env: []corev1.EnvVar{
 			{Name: "CONFIG_SOURCE", Value: configMountPath + "/pg_doorman.yaml"},

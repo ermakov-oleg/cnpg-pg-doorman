@@ -1,0 +1,88 @@
+# Disposable cluster for docs/rehearsal.md: synthetic data only.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: rehearsal
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+
+  plugins:
+    - name: pg-doorman.cnpg.io
+      parameters:
+        poolerPort: "6432"
+        metricsPort: "9127"
+        configName: "rehearsal-doorman"
+        inPlaceUpgrades: "false"
+
+  managed:
+    services:
+      additional:
+        # CNPG creates the pooler Service and adds its DNS names to the
+        # server certificate it issues.
+        - selectorType: rw
+          serviceTemplate:
+            metadata:
+              name: rehearsal-doorman-rw
+            spec:
+              ports:
+                - name: pooler
+                  port: 5432
+                  targetPort: 6432 # the poolerPort plugin parameter
+                  protocol: TCP
+    roles:
+      # CNPG keeps the doorman_auth password in sync with the Secret the
+      # plugin generates (or your own), including rotation.
+      - name: doorman_auth
+        login: true
+        inherit: false
+        passwordSecret:
+          name: rehearsal-doorman-auth
+
+  postgresql:
+    parameters:
+      max_connections: "200"
+    pg_hba:
+      # doorman_auth authenticates with its password; never use `trust` here:
+      # any process in the pod could dump password hashes of all roles.
+      - host all doorman_auth 127.0.0.1/32 scram-sha-256
+
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+      postInitSQL:
+        - CREATE ROLE doorman_auth WITH LOGIN NOINHERIT
+        # CNPG revokes CONNECT from PUBLIC
+        - GRANT CONNECT ON DATABASE postgres TO doorman_auth
+        # One transaction: PostgreSQL grants EXECUTE on new functions to
+        # PUBLIC, so the function must never be visible before the REVOKE.
+        # No dollar quoting: CNPG passes the SQL in the container command,
+        # where Kubernetes turns $$ into $.
+        - |
+          BEGIN;
+          CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
+          RETURNS TABLE (usename name, passwd text)
+          SECURITY DEFINER
+          SET search_path = pg_catalog, pg_temp
+          LANGUAGE SQL
+          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s
+              WHERE s.usename = $1 AND NOT s.usesuper AND NOT s.userepl';
+          REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
+          COMMIT;
+
+  storage:
+    size: 2Gi
+---
+apiVersion: pg-doorman.cnpg.io/v1alpha1
+kind: PgDoorman
+metadata:
+  name: rehearsal-doorman
+spec:
+  clusterRef:
+    name: rehearsal
+  pools:
+    app:
+      authQuery:
+        user: doorman_auth
