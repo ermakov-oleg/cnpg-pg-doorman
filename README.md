@@ -153,14 +153,21 @@ spec:
       owner: app
       postInitSQL:
         - CREATE ROLE doorman_auth WITH LOGIN NOINHERIT
+        # CNPG 1.31+ revokes CONNECT from PUBLIC on new clusters
+        - GRANT CONNECT ON DATABASE postgres TO doorman_auth
+        # One transaction: PostgreSQL grants EXECUTE on new functions to
+        # PUBLIC, so the function must never be visible before the REVOKE.
         - |
+          BEGIN;
           CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
           RETURNS TABLE (usename name, passwd text)
           SECURITY DEFINER
-          SET search_path = pg_catalog
+          SET search_path = pg_catalog, pg_temp
           LANGUAGE SQL
-          AS $$ SELECT usename, passwd FROM pg_shadow WHERE usename = $1 $$
-        - GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth
+          AS $$ SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1 $$;
+          REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
+          COMMIT;
 
   storage:
     size: 10Gi
@@ -170,6 +177,46 @@ spec:
 > pod network namespace is shared with all sidecars, and the `SECURITY DEFINER`
 > auth function exposes password hashes of every role — always require
 > `scram-sha-256` with a real password as shown above.
+
+#### Auth function privileges
+
+`doorman_auth_query` runs with the privileges of its owner and returns password
+hashes, so only the authentication role may execute it. PostgreSQL grants
+`EXECUTE` on every new function to `PUBLIC`, see
+[Writing SECURITY DEFINER Functions Safely](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY).
+
+Clusters bootstrapped with an earlier version of this example still have the
+default grant. As a superuser, run this in every database that contains the
+function (`postgres` in the example above):
+
+```sql
+BEGIN;
+REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
+COMMIT;
+```
+
+Check the result in the same database. The first column must be `t`, the second `f`:
+
+```sql
+SELECT has_function_privilege('doorman_auth', 'public.doorman_auth_query(text)', 'EXECUTE'),
+       has_function_privilege('app', 'public.doorman_auth_query(text)', 'EXECUTE');
+```
+
+#### Database access on CloudNativePG 1.31+
+
+New clusters no longer let every role connect to the `postgres` and application
+databases. Two kinds of role need `CONNECT`:
+
+- `doorman_auth`, on the database set in `authQuery.database` (default `postgres`);
+- every application role, on the databases it uses through the pooler. The owner
+  of a database already has it.
+
+The example grants it to `doorman_auth` at bootstrap, where the role is created
+by `postInitSQL`. A role created only through `managed.roles` does not exist yet
+at that point: run `GRANT CONNECT ON DATABASE postgres TO doorman_auth` as a
+superuser after CNPG has created it. Upgrading the operator does not change
+privileges on existing databases.
 
 See the [examples/](examples/) directory for more configuration samples.
 

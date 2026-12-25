@@ -28,6 +28,20 @@ func newAdminPasswordSecret(namespace, clusterName string) *corev1.Secret {
 	return newPasswordSecret(namespace, e2eAdminPasswordSecret, clusterName, e2eAdminPassword)
 }
 
+// authQueryFunctionSQL mirrors the README Quick Start: the SECURITY DEFINER
+// function and its privileges are created in one transaction, so PUBLIC never
+// gets to execute it.
+const authQueryFunctionSQL = `BEGIN;
+CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
+RETURNS TABLE (usename name, passwd text)
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+LANGUAGE SQL
+AS $$ SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1 $$;
+REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
+COMMIT;`
+
 func newPgDoorman(namespace, name, clusterName string) *pgdoormanv1alpha1.PgDoorman {
 	return &pgdoormanv1alpha1.PgDoorman{
 		ObjectMeta: metav1.ObjectMeta{
@@ -104,8 +118,8 @@ func newCluster(namespace, name, configName string) *cnpgv1.Cluster {
 						"CREATE ROLE doorman_auth WITH LOGIN NOINHERIT",
 					},
 					PostInitApplicationSQL: []string{
-						"CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT) RETURNS TABLE (usename name, passwd text) SECURITY DEFINER SET search_path = pg_catalog LANGUAGE SQL AS 'SELECT usename, passwd FROM pg_shadow WHERE usename = $1'",
-						"GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth",
+						"GRANT CONNECT ON DATABASE app TO doorman_auth",
+						authQueryFunctionSQL,
 					},
 				},
 			},
