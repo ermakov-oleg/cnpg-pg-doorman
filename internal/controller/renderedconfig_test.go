@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	machineryapi "github.com/cloudnative-pg/machinery/pkg/api"
 	corev1 "k8s.io/api/core/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -518,5 +520,62 @@ func TestForeignSecretsAreNotTakenOver(t *testing.T) {
 				t.Errorf("Rendered condition = %+v, want False", cond)
 			}
 		})
+	}
+}
+
+// A config that pg_doorman rejects must not reach the pods: the Secret keeps
+// the last good one, also for pods that start later.
+func TestRejectedConfigKeepsTheLastGoodSecret(t *testing.T) {
+	ctx := context.Background()
+	r := newReconciler(t, cluster(), pgDoorman(""))
+	key := types.NamespacedName{Namespace: ns, Name: crName}
+	config := func() string { return string(renderedSecret(t, r).Data[ConfigKey]) }
+	setPoolSize := func(size int) {
+		t.Helper()
+		var cr v1alpha1.PgDoorman
+		if err := r.Get(ctx, key, &cr); err != nil {
+			t.Fatal(err)
+		}
+		pool := cr.Spec.Pools["app"]
+		pool.DefaultPoolSize = ptr.To(size)
+		cr.Spec.Pools["app"] = pool
+		if err := r.Update(ctx, &cr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectReason := func(want string) {
+		t.Helper()
+		var cr v1alpha1.PgDoorman
+		if err := r.Get(ctx, key, &cr); err != nil {
+			t.Fatal(err)
+		}
+		cond := meta.FindStatusCondition(cr.Status.Conditions, "Rendered")
+		if cond == nil || cond.Reason != want {
+			t.Fatalf("Rendered = %+v, want reason %s", cond, want)
+		}
+	}
+	r.TestConfig = func(_ context.Context, data []byte) error {
+		if strings.Contains(string(data), "pool_size: 7") {
+			return fmt.Errorf("%w: invalid value", wrapper.ErrConfigRejected)
+		}
+		return nil
+	}
+
+	reconcile(t, r)
+	expectReason("Rendered")
+	good := config()
+
+	setPoolSize(7)
+	reconcile(t, r)
+	expectReason("ConfigRejected")
+	if config() != good {
+		t.Error("the rejected config replaced the last good one")
+	}
+
+	setPoolSize(8)
+	reconcile(t, r)
+	expectReason("Rendered")
+	if !strings.Contains(config(), "pool_size: 8") {
+		t.Error("the corrected config was not rendered")
 	}
 }

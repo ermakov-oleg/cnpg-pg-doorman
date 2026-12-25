@@ -2,6 +2,7 @@ package wrapper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,9 @@ import (
 // itself will reject.
 type ConfigTester func(ctx context.Context, path string) error
 
+// ErrConfigRejected reports that pg_doorman ran and did not accept the config.
+var ErrConfigRejected = errors.New("pg_doorman rejected the config")
+
 const binaryTestTimeout = 10 * time.Second
 
 // CandidateSuffix names the not-yet-accepted config next to the runtime file.
@@ -30,11 +34,34 @@ func NewBinaryConfigTester(binary string) ConfigTester {
 		ctx, cancel := context.WithTimeout(ctx, binaryTestTimeout)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, binary, path, "--test-config").CombinedOutput() //nolint:gosec // fixed binary, path is our candidate file
-		if err != nil {
-			return fmt.Errorf("pg_doorman --test-config failed: %w: %s", err, out)
+		if err == nil {
+			return nil
 		}
-		return nil
+		var exit *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exit) && exit.Exited() {
+			return fmt.Errorf("%w: %s", ErrConfigRejected, testOutput(out))
+		}
+		return fmt.Errorf("running pg_doorman --test-config: %w: %s", errors.Join(err, ctx.Err()), testOutput(out))
 	}
+}
+
+// rawConfigPattern matches the copy of the whole config, passwords included,
+// that pg_doorman prints with a type error.
+var rawConfigPattern = regexp.MustCompile(`raw: Some\("(?:[^"\\]|\\.)*"\), `)
+
+const maxTestOutput = 1024
+
+// testOutput makes the output of pg_doorman safe for logs and for the status of
+// the PgDoorman.
+func testOutput(out []byte) string {
+	text := strings.TrimSpace(string(rawConfigPattern.ReplaceAll(out, nil)))
+	if strings.Contains(text, "raw: Some(") {
+		return "the error contains the config and is not shown"
+	}
+	if len(text) > maxTestOutput {
+		text = strings.ToValidUTF8(text[:maxTestOutput], "") + "..."
+	}
+	return text
 }
 
 // DoormanConfig is a minimal pg_doorman config structure for validation.

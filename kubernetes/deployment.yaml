@@ -90,6 +90,8 @@ spec:
               name: server
             - mountPath: /client
               name: client
+            - mountPath: /tmp
+              name: tmp
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -105,3 +107,8 @@ spec:
         - name: client
           secret:
             secretName: pg-doorman-client-tls
+        # Configs are tested here. They carry passwords, so never on disk.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
