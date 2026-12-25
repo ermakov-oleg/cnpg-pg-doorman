@@ -53,6 +53,8 @@ type GeneralConfig struct {
 	Port            int    `yaml:"port"`
 	TLSCertificate  string `yaml:"tls_certificate,omitempty"`
 	TLSPrivateKey   string `yaml:"tls_private_key,omitempty"`
+	TLSMode         string `yaml:"tls_mode,omitempty"`
+	PgHBA           string `yaml:"pg_hba,omitempty"`
 	AdminUsername   string `yaml:"admin_username"`
 	AdminPassword   string `yaml:"admin_password"`
 	WorkerThreads   *int   `yaml:"worker_threads,omitempty"`

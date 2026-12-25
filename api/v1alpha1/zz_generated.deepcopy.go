@@ -48,6 +48,11 @@ func (in *GeneralSpec) DeepCopyInto(out *GeneralSpec) {
 		*out = new(int)
 		**out = **in
 	}
+	if in.PgHBA != nil {
+		in, out := &in.PgHBA, &out.PgHBA
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.AdminPasswordSecretRef != nil {
 		in, out := &in.AdminPasswordSecretRef, &out.AdminPasswordSecretRef
 		*out = new(api.SecretKeySelector)

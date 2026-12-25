@@ -23,11 +23,16 @@ func Generate(spec *v1alpha1.PgDoormanSpec, poolerPort, metricsPort int, passwor
 	v1alpha1.ApplyDefaults(applied)
 
 	adminPassword := passwords[AdminPasswordKey]
+	pgHBA, err := renderPgHBA(applied.General.PgHBA)
+	if err != nil {
+		return nil, err
+	}
 
 	cfg := wrapper.DoormanConfig{
 		General: wrapper.GeneralConfig{
 			Host:            "0.0.0.0",
 			Port:            poolerPort,
+			PgHBA:           pgHBA,
 			AdminUsername:   applied.General.AdminUsername,
 			AdminPassword:   adminPassword,
 			WorkerThreads:   applied.General.WorkerThreads,
@@ -43,6 +48,7 @@ func Generate(spec *v1alpha1.PgDoormanSpec, poolerPort, metricsPort int, passwor
 	if tls != nil {
 		cfg.General.TLSCertificate = tls.Certificate
 		cfg.General.TLSPrivateKey = tls.PrivateKey
+		cfg.General.TLSMode = applied.General.TLSMode
 	}
 
 	if applied.Prometheus != nil && *applied.Prometheus.Enabled {

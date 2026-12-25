@@ -112,6 +112,18 @@ spec:
                       (default: 2000).'
                     minimum: 1
                     type: integer
+                  pgHBA:
+                    description: |-
+                      PgHBA lists access rules for client connections, in the order they are
+                      checked: "type database user address method". The type is host, hostssl
+                      or hostnossl, the address is a CIDR range, the method is scram-sha-256,
+                      md5 or reject. The first matching rule decides, and a client that matches
+                      no rule is rejected. The rules also cover the admin console (database
+                      "pgdoorman"). Without rules, clients from any address may log in.
+                    items:
+                      type: string
+                    maxItems: 256
+                    type: array
                   serverLifetime:
                     default: 5m
                     description: |-
@@ -125,6 +137,16 @@ spec:
                       ShutdownTimeout is the graceful shutdown timeout (default: "10s").
                       A plain number is milliseconds; suffixes ms/s/m/h/d are supported.
                     pattern: ^[0-9]+(ms|s|m|h|d)?$
+                    type: string
+                  tlsMode:
+                    default: allow
+                    description: |-
+                      TLSMode controls TLS of client connections (default: "allow").
+                      "allow" accepts clients with and without TLS, "require" rejects clients
+                      that do not use TLS.
+                    enum:
+                    - allow
+                    - require
                     type: string
                   workerThreads:
                     default: 4

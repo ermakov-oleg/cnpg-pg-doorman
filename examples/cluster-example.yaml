@@ -61,7 +61,8 @@ spec:
           SECURITY DEFINER
           SET search_path = pg_catalog, pg_temp
           LANGUAGE SQL
-          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1';
+          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s
+              WHERE s.usename = $1 AND NOT s.usesuper AND NOT s.userepl';
           REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
           GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
           COMMIT;

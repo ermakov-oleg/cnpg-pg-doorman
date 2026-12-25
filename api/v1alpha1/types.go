@@ -141,6 +141,24 @@ type GeneralSpec struct {
 	// +optional
 	ShutdownTimeout string `json:"shutdownTimeout,omitempty"`
 
+	// TLSMode controls TLS of client connections (default: "allow").
+	// "allow" accepts clients with and without TLS, "require" rejects clients
+	// that do not use TLS.
+	// +kubebuilder:validation:Enum=allow;require
+	// +kubebuilder:default=allow
+	// +optional
+	TLSMode string `json:"tlsMode,omitempty"`
+
+	// PgHBA lists access rules for client connections, in the order they are
+	// checked: "type database user address method". The type is host, hostssl
+	// or hostnossl, the address is a CIDR range, the method is scram-sha-256,
+	// md5 or reject. The first matching rule decides, and a client that matches
+	// no rule is rejected. The rules also cover the admin console (database
+	// "pgdoorman"). Without rules, clients from any address may log in.
+	// +kubebuilder:validation:MaxItems=256
+	// +optional
+	PgHBA []string `json:"pgHBA,omitempty"`
+
 	// AdminUsername is the admin user (default: "admin").
 	// +kubebuilder:default=admin
 	// +optional
