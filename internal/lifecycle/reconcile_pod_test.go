@@ -259,6 +259,8 @@ func TestInjectSidecarScratchIsTmpfs(t *testing.T) {
 		if v.Name == scratchVolumeName {
 			if v.EmptyDir == nil || v.EmptyDir.Medium != corev1.StorageMediumMemory {
 				t.Errorf("scratch volume must be tmpfs (Medium=Memory), got %+v", v.VolumeSource)
+			} else if v.EmptyDir.SizeLimit == nil {
+				t.Error("scratch volume must be bounded: its pages count towards the memory limit")
 			}
 			return
 		}

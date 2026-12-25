@@ -5,13 +5,14 @@ import (
 	"strconv"
 
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
-	"github.com/cloudnative-pg/cnpg-i/pkg/lifecycle"
 	"github.com/cloudnative-pg/cnpg-i-machinery/pkg/pluginhelper/decoder"
 	"github.com/cloudnative-pg/cnpg-i-machinery/pkg/pluginhelper/object"
+	"github.com/cloudnative-pg/cnpg-i/pkg/lifecycle"
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/config"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
@@ -20,6 +21,10 @@ const (
 	sidecarContainerName = "pg-doorman"
 	scratchVolumeName    = "pg-doorman-scratch"
 	scratchMountPath     = "/tmp"
+	// scratchSizeLimit fits the config, the TLS files and up to four copies of
+	// the ~11MB pg_doorman binary: an in-place upgrade keeps the running one,
+	// the downloaded one and a temporary file at the same time.
+	scratchSizeLimit  = "64Mi"
 	tlsVolumeName     = "pg-doorman-server-tls"
 	tlsMountPath      = "/etc/pg-doorman-tls"
 	configVolumeName  = "pg-doorman-config"
@@ -73,6 +78,8 @@ func injectSidecar(spec *corev1.PodSpec, cfg *config.PluginConfiguration, cluste
 			VolumeSource: corev1.VolumeSource{
 				EmptyDir: &corev1.EmptyDirVolumeSource{
 					Medium: corev1.StorageMediumMemory,
+					// tmpfs pages count towards the sidecar memory limit.
+					SizeLimit: ptr.To(resource.MustParse(scratchSizeLimit)),
 				},
 			},
 		})

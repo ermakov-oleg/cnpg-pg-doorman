@@ -25,7 +25,7 @@ const (
 // maxBinaryBytes caps what a download may write into the tmpfs runtime dir:
 // pg_doorman is ~11MB, so anything near this size is a hostile or broken
 // endpoint, not a binary. A var so tests can shrink it.
-var maxBinaryBytes int64 = 256 << 20
+var maxBinaryBytes int64 = 32 << 20
 
 // BinarySyncer materializes the desired pg_doorman binary at the runtime
 // path the wrapper executes. Sources, in order of preference: the already
