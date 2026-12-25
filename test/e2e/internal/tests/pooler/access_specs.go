@@ -87,9 +87,9 @@ var _ = Describe("pg_doorman client access", Label("operations"), func() {
 			Eventually(check).WithTimeout(3 * time.Minute).WithPolling(3 * time.Second).Should(m)
 		}
 
-		By("requiring TLS by default")
+		By("accepting clients with and without TLS by default")
 		eventually(fromClient("verify-full"), Succeed())
-		Expect(fromClient("disable")()).NotTo(Succeed())
+		Expect(fromClient("disable")()).To(Succeed())
 
 		By("refusing superuser and replication roles")
 		Expect(run(podName, "postgres", `psql -U postgres -d app -v ON_ERROR_STOP=1 `+
@@ -137,12 +137,15 @@ var _ = Describe("pg_doorman client access", Label("operations"), func() {
 		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
 		Expect(fromClient("verify-full")()).To(Succeed())
 
-		By("accepting plaintext clients with tlsMode allow")
+		By("rejecting plaintext clients with tlsMode require")
 		updateConfig(func(g *pgdoormanv1alpha1.GeneralSpec) {
 			g.PgHBA = nil
-			g.TLSMode = "allow"
+			g.TLSMode = "require"
 		})
-		eventually(fromClient("disable"), Succeed())
+		// The rule for the client pod still allows only TLS until the change is
+		// applied, so wait for an address that the rules rejected.
+		eventually(fromInstance(6432, "app", appPassword), Succeed())
 		eventually(fromClient("verify-full"), Succeed())
+		Expect(fromClient("disable")()).NotTo(Succeed())
 	})
 })

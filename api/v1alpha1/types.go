@@ -141,10 +141,11 @@ type GeneralSpec struct {
 	// +optional
 	ShutdownTimeout string `json:"shutdownTimeout,omitempty"`
 
-	// TLSMode controls TLS of client connections (default: "require").
-	// "require" rejects clients that do not use TLS, "allow" accepts both.
-	// +kubebuilder:validation:Enum=require;allow
-	// +kubebuilder:default=require
+	// TLSMode controls TLS of client connections (default: "allow").
+	// "allow" accepts clients with and without TLS, "require" rejects clients
+	// that do not use TLS.
+	// +kubebuilder:validation:Enum=allow;require
+	// +kubebuilder:default=allow
 	// +optional
 	TLSMode string `json:"tlsMode,omitempty"`
 

@@ -1,6 +1,6 @@
 # Upgrading the plugin
 
-A plugin release usually changes the sidecar image. CNPG then sees a different pod specification in every cluster that uses the plugin and starts a rolling update in all of them, including a switchover or a restart of the primary. This page shows how to upgrade one cluster first.
+The plugin and the sidecar have separate versions. Upgrade the plugin first and keep the sidecar version, try the new sidecar in a few clusters, then make it the default for all others. This page shows how, and how to go back.
 
 ## What starts a rolling update
 
@@ -23,41 +23,54 @@ The plugin renders the configuration, and the wrapper in the sidecar applies it.
 
 ## Staged upgrade
 
-1. Hold every cluster back:
+The default sidecar version is the chart value `sidecarImage.tag`. When it is empty, it follows the chart version: a plugin upgrade then replaces the pods of all clusters at once. For a staged upgrade, set it in your values file from the start:
 
-   ```bash
-   kubectl annotate cluster --all -n <namespace> cnpg.io/reconcilePodSpec=disabled
+```yaml
+sidecarImage:
+  tag: v0.5.0
+```
+
+1. **Upgrade the plugin** to the new chart version and leave `sidecarImage.tag` as it is. No PostgreSQL pod is replaced.
+
+2. **Try the new sidecar** in the clusters you choose. CNPG replaces only their pods:
+
+   ```yaml
+   spec:
+     plugins:
+       - name: pg-doorman.cnpg.io
+         parameters:
+           configName: my-cluster-doorman
+           sidecarImage: ghcr.io/ermakov-oleg/cnpg-pg-doorman-wrapper:<new version>
    ```
 
-   With this annotation CNPG does not replace pods because of a changed pod specification. A pod that is created for another reason, such as a node drain or a new PostgreSQL image, still gets the new sidecar. To exclude that too, set the `sidecarImage` plugin parameter to the image the cluster runs now.
-
-2. Upgrade the plugin.
-
-3. Release one cluster: remove the annotation, and the `sidecarImage` parameter if you set it.
-
    ```bash
-   kubectl annotate cluster <name> -n <namespace> cnpg.io/reconcilePodSpec-
    kubectl get pods -n <namespace> -l cnpg.io/cluster=<name> \
      -o custom-columns='NAME:.metadata.name,SIDECAR:.spec.initContainers[?(@.name=="pg-doorman")].image'
    ```
 
    Check that the cluster is healthy, that clients connect through the pooler and that `pg_doorman_wrapper_config_stale` is `0`.
 
-4. Release the remaining clusters in the same way.
+3. **Change the default**: set `sidecarImage.tag` to the new version. CNPG updates the remaining clusters. The clusters from step 2 keep their pods, also when you remove their `sidecarImage` parameter afterwards.
 
-Do not keep the annotation after the upgrade: it also holds back your own changes to the pod specification, such as new resource limits.
+CNPG starts the update of all remaining clusters at the same time. To spread it, set `CLUSTERS_ROLLOUT_DELAY` in the [configuration of the CNPG operator](https://cloudnative-pg.io/documentation/current/operator_conf/), or continue with the parameter cluster by cluster before you change the default.
+
+While the versions differ, do not use `PgDoorman` fields that are new in the plugin release: a pooler that starts with the older sidecar may reject them. Turn `inPlaceUpgrades` off for a staged upgrade. With it the new pg_doorman arrives in running sidecars together with the plugin.
+
+`manifest.yaml` always sets the sidecar image of its release as the default, so use the chart for a staged upgrade.
+
+### Releases that change the container
+
+A release can also change the injected container itself, for example its ports or volumes. The release notes say so. Such a plugin upgrade replaces the pods of all clusters even if the sidecar version stays. To release the clusters one by one, stop CNPG from comparing pod specifications before the upgrade, and remove the annotation cluster by cluster afterwards:
+
+```bash
+kubectl annotate cluster --all -n <namespace> cnpg.io/reconcilePodSpec=disabled
+kubectl annotate cluster <name> -n <namespace> cnpg.io/reconcilePodSpec-
+```
+
+A pod that is created for another reason, such as a node drain, gets the new container anyway. Do not keep the annotation: it also holds back your own changes, such as new resource limits.
 
 ## Rollback
 
-For one cluster, set `sidecarImage` to the previous image. CNPG replaces its pods, the other clusters are not affected:
-
-```yaml
-spec:
-  plugins:
-    - name: pg-doorman.cnpg.io
-      parameters:
-        configName: my-cluster-doorman
-        sidecarImage: ghcr.io/ermakov-oleg/cnpg-pg-doorman-wrapper:<previous version>
-```
-
-For the whole installation, hold the clusters back as above, install the previous plugin release and release the clusters one by one.
+- **A cluster from step 2:** remove the `sidecarImage` parameter. The cluster returns to the default version.
+- **One cluster after step 3:** set its `sidecarImage` parameter to the previous version.
+- **All clusters:** set `sidecarImage.tag` back to the previous version. Roll back the plugin itself only after that.
