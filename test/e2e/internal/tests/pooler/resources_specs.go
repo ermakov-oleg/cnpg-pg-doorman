@@ -26,7 +26,7 @@ import (
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/namespace"
 )
 
-var _ = Describe("pg_doorman sidecar resources", func() {
+var _ = Describe("pg_doorman sidecar resources", Label("operations"), func() {
 	var (
 		ns         *corev1.Namespace
 		cl         client.Client

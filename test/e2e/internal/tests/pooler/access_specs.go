@@ -19,7 +19,7 @@ import (
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/namespace"
 )
 
-var _ = Describe("pg_doorman client access", func() {
+var _ = Describe("pg_doorman client access", Label("operations"), func() {
 	It("should enforce TLS, access rules and the role filter of the auth function", func(ctx SpecContext) {
 		const clusterName, configName, clientName = "test-access", "cr-access", "access-client"
 		cl, clientset, restConfig, err := internalClient.NewClient()

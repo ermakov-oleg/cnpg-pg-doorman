@@ -19,7 +19,8 @@ jobs:
         run: |
           failed=0
           for check in "CI / Lint" "CI / Unit Tests" "CI / Chart Checks" \
-            "CI / E2E Tests / Run" "CI / E2E Helm Install" "CI / Vulnerability Scan"; do
+            "CI / E2E Tests / Run (core)" "CI / E2E Tests / Run (operations)" \
+            "CI / E2E Helm Install" "CI / Vulnerability Scan"; do
             result=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
               -f check_name="$check" -f filter=latest \
               --jq '.check_runs[0].conclusion // "missing"')

@@ -18,8 +18,16 @@ permissions:
 
 jobs:
   run:
-    name: Run
+    name: Run (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: core
+            labels: "!operations"
+          - part: operations
+            labels: operations
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
@@ -48,8 +56,9 @@ jobs:
         env:
           KUBERNETES_VERSION: ${{ inputs.kubernetes_version }}
           CNPG_VERSION: ${{ inputs.cnpg_version }}
+          E2E_LABELS: ${{ matrix.labels }}
         run: |
-          args=()
+          args=("E2E_LABELS=$E2E_LABELS")
           [ -z "$KUBERNETES_VERSION" ] || args+=("E2E_KUBERNETES_VERSION=$KUBERNETES_VERSION")
           [ -z "$CNPG_VERSION" ] || args+=("CNPG_VERSION=$CNPG_VERSION")
           task e2e "${args[@]}"
@@ -74,5 +83,5 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-diagnostics${{ inputs.kubernetes_version && format('-{0}', inputs.kubernetes_version) }}
+          name: e2e-diagnostics-${{ matrix.part }}${{ inputs.kubernetes_version && format('-{0}', inputs.kubernetes_version) }}
           path: e2e-diagnostics/
