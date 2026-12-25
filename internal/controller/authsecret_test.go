@@ -152,7 +152,7 @@ func TestUserProvidedAuthSecretMismatchKeepsLastConfig(t *testing.T) {
 	if got := string(renderedSecret(t, r).Data[ConfigKey]); got != before {
 		t.Error("the last working config must be kept")
 	}
-	cond := findCondition(getPgDoorman(t, r).Status.Conditions, "Rendered")
+	cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "AuthSecretFailed" {
 		t.Errorf("Rendered condition = %+v, want False/AuthSecretFailed", cond)
 	}

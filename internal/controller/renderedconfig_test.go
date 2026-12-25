@@ -342,7 +342,7 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: crName}, &cr); err != nil {
 		t.Fatal(err)
 	}
-	cond := findCondition(cr.Status.Conditions, "Rendered")
+	cond := renderedCondition(cr.Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SecretNotAllowed" {
 		t.Fatalf("Rendered condition = %+v, want False/SecretNotAllowed", cond)
 	}
@@ -360,7 +360,7 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	if err := r.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: crName}, &cr); err != nil {
 		t.Fatal(err)
 	}
-	cond = findCondition(cr.Status.Conditions, "Rendered")
+	cond = renderedCondition(cr.Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionTrue {
 		t.Fatalf("Rendered condition = %+v, want True", cond)
 	}
@@ -369,9 +369,9 @@ func TestRenderedConditionLifecycle(t *testing.T) {
 	}
 }
 
-func findCondition(conditions []metav1.Condition, condType string) *metav1.Condition {
+func renderedCondition(conditions []metav1.Condition) *metav1.Condition {
 	for i := range conditions {
-		if conditions[i].Type == condType {
+		if conditions[i].Type == "Rendered" {
 			return &conditions[i]
 		}
 	}
@@ -433,7 +433,7 @@ func TestRenderedConditionReportsSecretWriteFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the write error")
 	}
-	cond := findCondition(getPgDoorman(t, r).Status.Conditions, "Rendered")
+	cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "SecretWriteFailed" {
 		t.Errorf("Rendered condition = %+v, want False/SecretWriteFailed", cond)
 	}
@@ -468,7 +468,7 @@ func TestPluginRemovalAndReturn(t *testing.T) {
 			if len(cr.Finalizers) != 0 {
 				t.Errorf("finalizers = %v, want none", cr.Finalizers)
 			}
-			cond := findCondition(cr.Status.Conditions, "Rendered")
+			cond := renderedCondition(cr.Status.Conditions)
 			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "NotInUse" {
 				t.Errorf("Rendered condition = %+v, want False/NotInUse", cond)
 			}
@@ -480,7 +480,7 @@ func TestPluginRemovalAndReturn(t *testing.T) {
 			}
 			reconcile(t, r)
 			cr = getPgDoorman(t, r)
-			cond = findCondition(cr.Status.Conditions, "Rendered")
+			cond = renderedCondition(cr.Status.Conditions)
 			if cond == nil || cond.Status != metav1.ConditionTrue || len(cr.Finalizers) != 1 {
 				t.Errorf("condition = %+v, finalizers = %v, want the CR in use again", cond, cr.Finalizers)
 			}
@@ -513,7 +513,7 @@ func TestForeignSecretsAreNotTakenOver(t *testing.T) {
 			if len(secret.Data) != 1 || string(secret.Data["password"]) != "s3cr3t" {
 				t.Errorf("foreign secret was changed: %v", secret.Data)
 			}
-			cond := findCondition(getPgDoorman(t, r).Status.Conditions, "Rendered")
+			cond := renderedCondition(getPgDoorman(t, r).Status.Conditions)
 			if cond == nil || cond.Status != metav1.ConditionFalse {
 				t.Errorf("Rendered condition = %+v, want False", cond)
 			}
