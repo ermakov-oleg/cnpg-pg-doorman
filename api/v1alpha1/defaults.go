@@ -18,7 +18,7 @@ const (
 	DefaultServerLifetime  = "5m"
 	DefaultShutdownTimeout = "10s"
 	DefaultAdminUsername   = "admin"
-	DefaultTLSMode         = "require"
+	DefaultTLSMode         = "allow"
 )
 
 // ApplyDefaults fills in default values for unset fields.
