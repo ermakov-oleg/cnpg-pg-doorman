@@ -18,6 +18,7 @@ const (
 	DefaultServerLifetime  = "5m"
 	DefaultShutdownTimeout = "10s"
 	DefaultAdminUsername   = "admin"
+	DefaultTLSMode         = "require"
 )
 
 // ApplyDefaults fills in default values for unset fields.
@@ -44,6 +45,9 @@ func ApplyDefaults(spec *PgDoormanSpec) {
 	}
 	if g.ShutdownTimeout == "" {
 		g.ShutdownTimeout = DefaultShutdownTimeout
+	}
+	if g.TLSMode == "" {
+		g.TLSMode = DefaultTLSMode
 	}
 	if g.AdminUsername == "" {
 		g.AdminUsername = DefaultAdminUsername

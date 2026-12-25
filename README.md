@@ -37,6 +37,7 @@ The plugin consists of two components:
 - **Static user credentials** — passwords can be referenced from Kubernetes Secrets
 - **Transaction & session pool modes** — configurable per database pool
 - **Client TLS** — pg_doorman terminates TLS on the pooler port using the CNPG server certificate, so `sslmode=verify-full` clients work through the pooler Service
+- **Client access rules** — TLS is required by default, and `pg_hba` style rules restrict clients by address, database and user
 - **Prometheus metrics** — built-in metrics endpoint for monitoring
 - **In-place binary upgrades** — opt-in upgrades of the pg_doorman binary without pod restarts, see [docs/in-place-upgrades.md](docs/in-place-upgrades.md)
 
@@ -187,7 +188,8 @@ spec:
           SECURITY DEFINER
           SET search_path = pg_catalog, pg_temp
           LANGUAGE SQL
-          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1';
+          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s
+              WHERE s.usename = $1 AND NOT s.usesuper AND NOT s.userepl';
           REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
           GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
           COMMIT;
@@ -287,6 +289,49 @@ For in-pod communication (e.g. from application sidecars), connect to `localhost
 > `pooler is offline`, `pg_doorman_wrapper_config_stale` is `1`, and the
 > `Rendered` condition of the `PgDoorman` shows why the Secret cannot be
 > rendered. A deleted Secret is rendered again automatically.
+
+### Client access
+
+pg_doorman connects to PostgreSQL through `localhost`. The `pg_hba` rules of the
+cluster therefore see every pooled client as a local connection: rules for client
+addresses, `hostssl` and `hostnossl` do not work for them. Set these restrictions
+in the `PgDoorman` resource:
+
+```yaml
+spec:
+  general:
+    tlsMode: require # the default
+    pgHBA:
+      - hostssl app app 10.0.0.0/8 scram-sha-256
+      - hostssl pgdoorman admin 10.1.2.0/24 scram-sha-256
+```
+
+- **TLS.** With `tlsMode: require` the pooler rejects clients that connect with
+  `sslmode=disable`. The libpq default, `sslmode=prefer`, works. `allow` accepts
+  plaintext connections. Changing the mode restarts pg_doorman, and clients
+  reconnect.
+- **Rules** have the form `type database user address method`. The type is `host`,
+  `hostssl` or `hostnossl`, database and user are `all` or a comma-separated list,
+  the address is a CIDR range and the method is `scram-sha-256`, `md5` or `reject`.
+  The first matching rule decides, a client without a matching rule is rejected.
+  New rules apply to new connections only.
+- **The admin console** is the database `pgdoorman` and needs its own rule. The
+  rules also apply to connections from inside the pod.
+- **An invalid rule** is not applied: `Rendered` becomes `False`, and the pooler
+  keeps its last configuration.
+- **Client addresses.** Inside the Kubernetes cluster the pooler normally sees the
+  pod address. A load balancer or a node port can replace it with a node address,
+  unless the Service sets `externalTrafficPolicy: Local`.
+
+A NetworkPolicy can restrict access before the connection reaches the pooler. It
+must allow `poolerPort` from the clients and keep the ports CNPG needs open.
+
+Superusers and replication roles cannot log in through the pooler, because the
+`auth_query` function from the Quick Start does not return them. Use the `<cluster>-rw`
+Service for administration and replication. If you write your own function, keep
+the `usesuper` and `userepl` conditions: with them, a leaked superuser password
+cannot be used through the pooler. Roles listed in `pools.<db>.users` are not
+checked by the function.
 
 ### Removing the plugin
 
@@ -395,6 +440,8 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `idleTimeout`      | `5m`        | Idle connection timeout             |
 | `serverLifetime`   | `5m`        | Backend connection max lifetime     |
 | `shutdownTimeout`  | `10s`       | Graceful shutdown timeout           |
+| `tlsMode`          | `require`   | `require` rejects clients without TLS, `allow` accepts both. See [Client access](#client-access) |
+| `pgHBA`            | —           | Access rules for client connections. Without rules, any address may log in. See [Client access](#client-access) |
 | `adminUsername`    | `admin`     | Admin console username              |
 | `adminPasswordSecretRef` | —   | Secret reference for the admin console password. When unset, the wrapper generates a random per-pod password. |
 
