@@ -195,7 +195,7 @@ func TestPlannedRestartIsNotACrash(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- p.RunWithRestart(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); _ = <-done }()
 
 	for want := 2; want <= 4; want++ {
 		waitForFile(t, ready)
