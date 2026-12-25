@@ -6,7 +6,7 @@ CI consists of lint, unit tests, chart checks, the e2e suite, a chart install in
 
 ## Supported versions
 
-The [Supported Versions](../.github/workflows/supported-versions.yml) workflow runs the e2e suite every Monday against the minimum versions from the README and against the current ones from `Taskfile.yml`. Start it manually before a release that changes the minimum versions, or with inputs to test another combination.
+The [Supported Versions](../.github/workflows/supported-versions.yml) workflow runs the e2e suite every Monday against the minimum versions from the README and against the current ones from `Taskfile.yml`. It also repeats the vulnerability scan. When a weekly run fails, it opens an issue that is assigned to the repository owner. Start it manually before a release that changes the minimum versions, or with inputs to test another combination.
 
 When CloudNativePG drops a Kubernetes version, raise the minimum in the README, in `kubeVersion` of the chart and in the workflow together.
 
