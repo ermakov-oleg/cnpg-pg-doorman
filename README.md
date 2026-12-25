@@ -335,6 +335,12 @@ task generate
 
 # Run e2e tests (requires Docker, creates a kind cluster)
 task e2e
+
+# Compare chart and manifest RBAC (requires helm, kubectl, yq and jq)
+task verify-chart
+
+# Test a chart install in kind
+task e2e-helm
 ```
 
 ## License
