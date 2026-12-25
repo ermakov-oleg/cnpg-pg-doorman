@@ -190,7 +190,8 @@ tasks:
       PLUGIN_IMAGE_NAME: ghcr.io/{{.GITHUB_REPOSITORY}}{{if not (hasPrefix "refs/tags/v" .GITHUB_REF)}}-testing{{end}}
       WRAPPER_IMAGE_NAME: ghcr.io/{{.GITHUB_REPOSITORY}}-wrapper{{if not (hasPrefix "refs/tags/v" .GITHUB_REF)}}-testing{{end}}
       IMAGE_VERSION: '{{regexReplaceAll "(\\d+)/merge" .GITHUB_REF_NAME "pr-${1}"}}'
-      KUSTOMIZE: go run sigs.k8s.io/kustomize/kustomize/v5@{{.KUSTOMIZE_VERSION}}
+      # setup-go sets GOTOOLCHAIN=local, but Kustomize can need a newer Go than go.mod.
+      KUSTOMIZE: GOTOOLCHAIN=auto go run sigs.k8s.io/kustomize/kustomize/v5@{{.KUSTOMIZE_VERSION}}
     cmds:
       - mkdir -p manifest-build
       - cp -R kubernetes/. manifest-build/
