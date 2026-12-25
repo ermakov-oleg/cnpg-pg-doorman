@@ -34,7 +34,7 @@ func newStartupFixture(t *testing.T, installed, acceptedBy string) (*FileWatcher
 	if err := os.WriteFile(source, []byte(fwOldConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fw := NewFileWatcher(source, filepath.Join(dir, "pg_doorman.yaml"), "", "", &fwReloader{}, testLogger())
+	fw := NewFileWatcher(source, filepath.Join(dir, "pg_doorman.yaml"), nil, &fwReloader{}, testLogger())
 	fw.testConfig = func(_ context.Context, _ string) error {
 		data, err := os.ReadFile(runtimeBin)
 		if err != nil {

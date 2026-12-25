@@ -58,7 +58,11 @@ type Process struct {
 	// aborted by pg_doorman itself (config rejected, successor never became
 	// ready) leaves the old process running and the flag set.
 	upgradeRequestedAt time.Time
-	successorTimeout   time.Duration
+	// restartRequested marks that the next exit was asked for by Restart: it is
+	// not a crash.
+	restartRequested bool
+	starts           int
+	successorTimeout time.Duration
 	// findSuccessor is the successor scan, indirected so tests can reproduce a
 	// handover whose successor stays invisible to the scan.
 	findSuccessor func(binaryPath string, excludePid int) (int, bool)
@@ -112,8 +116,17 @@ func (p *Process) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start pg_doorman: %w", err)
 	}
 
+	p.starts++
 	p.logger.Info("pg_doorman started", "pid", p.cmd.Process.Pid)
 	return nil
+}
+
+// Starts returns how many times the supervisor started pg_doorman. An adopted
+// successor does not count: it runs on the config of its predecessor.
+func (p *Process) Starts() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.starts
 }
 
 // Pid returns the currently supervised pid (0 when not running).
@@ -255,7 +268,8 @@ func (p *Process) killAdopted(pid int, sig syscall.Signal) {
 
 // Restart gracefully stops pg_doorman (SIGTERM honors shutdown_timeout);
 // RunWithRestart then starts a new process, which picks up the new config.
-// Used for non-reloadable config fields that SIGHUP silently ignores.
+// Used for what SIGHUP silently ignores: non-reloadable config fields and the
+// certificate. The exit is planned: no backoff, and it is not counted as a crash.
 func (p *Process) Restart() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -265,8 +279,26 @@ func (p *Process) Restart() error {
 		return fmt.Errorf("process not running")
 	}
 
-	p.logger.Info("sending SIGTERM to pg_doorman to apply non-reloadable config", "pid", pid)
-	return p.signalLocked(syscall.SIGTERM)
+	p.logger.Info("sending SIGTERM to pg_doorman for a planned restart", "pid", pid)
+	if err := p.signalLocked(syscall.SIGTERM); err != nil {
+		return err
+	}
+	p.restartRequested = true
+	return nil
+}
+
+func (p *Process) restartPending() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.restartRequested
+}
+
+func (p *Process) consumeRestartRequest() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	requested := p.restartRequested
+	p.restartRequested = false
+	return requested
 }
 
 // Upgrade triggers the upstream zero-downtime binary upgrade: pg_doorman
@@ -422,7 +454,13 @@ func (p *Process) RunWithRestart(ctx context.Context) error {
 					// from the config snapshot the old process held, while the
 					// runtime config file is always the last materialized good
 					// config — a reload during the drain would have been lost.
-					if err := p.Reload(); err != nil {
+					// A restart requested during the handover went to the old
+					// process: repeat it for the successor.
+					resync := p.Reload
+					if p.restartPending() {
+						resync = p.Restart
+					}
+					if err := resync(); err != nil {
 						p.logger.Warn("post-upgrade config resync failed", "error", err)
 					}
 					// The handover is not a restart: uptime accounting starts
@@ -434,6 +472,11 @@ func (p *Process) RunWithRestart(ctx context.Context) error {
 				BinaryUpgradesTotal.WithLabelValues("failure").Inc()
 				p.logger.Error("binary upgrade handover failed: successor not found, restarting pg_doorman")
 				p.sweepStrays()
+			}
+
+			if p.consumeRestartRequest() {
+				p.logger.Info("pg_doorman stopped for a planned restart", "error", err)
+				break
 			}
 
 			uptime := time.Since(startedAt)

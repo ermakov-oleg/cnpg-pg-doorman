@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func writeScript(t *testing.T, dir, body string) string {
@@ -170,5 +172,42 @@ func TestBackoffAfterExit(t *testing.T) {
 	}
 	if got := backoffAfterExit(maxBackoff, time.Second); got != maxBackoff {
 		t.Errorf("backoff must stay capped at %v, got %v", maxBackoff, got)
+	}
+}
+
+// Planned restarts (config, certificate, demotion) must not look like crashes.
+func TestPlannedRestartIsNotACrash(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	script := writeScript(t, dir,
+		"#!/bin/sh\ntrap 'exit 1' TERM\ntouch "+ready+"\nwhile :; do sleep 0.05; done\n")
+	p := NewProcess(filepath.Join(dir, "config.yaml"), testLogger())
+	p.binary = script
+	before := testutil.ToFloat64(ProcessRestartsTotal)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p.RunWithRestart(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	for want := 2; want <= 4; want++ {
+		waitForFile(t, ready)
+		if err := os.Remove(ready); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		// Well below initialBackoff.
+		deadline := time.Now().Add(700 * time.Millisecond)
+		for p.Starts() < want {
+			if time.Now().After(deadline) {
+				t.Fatalf("starts = %d, want %d without a backoff", p.Starts(), want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if got := testutil.ToFloat64(ProcessRestartsTotal) - before; got != 0 {
+		t.Errorf("crash restarts = %v, want 0", got)
 	}
 }

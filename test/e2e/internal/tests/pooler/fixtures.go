@@ -232,3 +232,39 @@ func newPgDoormanWithSecretRef(namespace, name, clusterName, secretName string) 
 	}
 	return cr
 }
+
+// newPsqlClientPod creates a pod outside the cluster that trusts only the
+// cluster CA, as an application would.
+func newPsqlClientPod(namespace, name, clusterName, image string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec: corev1.PodSpec{
+			TerminationGracePeriodSeconds: ptr.To(int64(0)),
+			Containers: []corev1.Container{{
+				Name:    "psql",
+				Image:   image,
+				Command: []string{"sleep", "infinity"},
+				Env: []corev1.EnvVar{
+					{Name: "PGSSLMODE", Value: "verify-full"},
+					{Name: "PGSSLROOTCERT", Value: "/ca/ca.crt"},
+					{Name: "PGCONNECT_TIMEOUT", Value: "5"},
+					{Name: "PGPASSWORD", ValueFrom: &corev1.EnvVarSource{
+						SecretKeyRef: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: clusterName + "-app"},
+							Key:                  "password",
+						},
+					}},
+				},
+				VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/ca", ReadOnly: true}},
+			}},
+			Volumes: []corev1.Volume{{
+				Name: "ca",
+				VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+					SecretName: clusterName + "-ca",
+					// The Secret holds the CA private key too.
+					Items: []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+				}},
+			}},
+		},
+	}
+}

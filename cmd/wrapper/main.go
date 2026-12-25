@@ -37,14 +37,22 @@ func main() {
 
 	healthPort := envInt("HEALTH_PORT", 8081, logger)
 	sourcePath := envOr("CONFIG_SOURCE", wrapper.ConfigSourcePath)
-	rawKeyPath := os.Getenv("TLS_KEY_PATH")
+	var tlsPaths *wrapper.TLSPaths
+	if cert, key := os.Getenv("TLS_CERT_PATH"), os.Getenv("TLS_KEY_PATH"); cert != "" && key != "" {
+		tlsPaths = &wrapper.TLSPaths{
+			SourceCert:  cert,
+			SourceKey:   key,
+			RuntimeCert: wrapper.RuntimeTLSCertPath,
+			RuntimeKey:  wrapper.ConvertedTLSKeyPath,
+		}
+	}
 
 	// The kubelet liveness probe targets this endpoint: it reflects wrapper
 	// liveness only, never pg_doorman state (see internal/lifecycle).
 	go serveHealth(healthPort, logger)
 
 	proc := wrapper.NewProcess(wrapper.RuntimeConfigPath, logger)
-	fw := wrapper.NewFileWatcher(sourcePath, wrapper.RuntimeConfigPath, rawKeyPath, wrapper.ConvertedTLSKeyPath, proc, logger)
+	fw := wrapper.NewFileWatcher(sourcePath, wrapper.RuntimeConfigPath, tlsPaths, proc, logger)
 
 	// binary.json ships in the same rendered Secret as the config.
 	specSource := filepath.Join(filepath.Dir(sourcePath), wrapper.BinarySpecKey)
