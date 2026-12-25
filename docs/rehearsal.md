@@ -76,6 +76,15 @@ for host in rehearsal-rw rehearsal-doorman-rw; do
 done
 ```
 
+For orientation, one run of the e2e tests with 20 clients on a shared CI machine, where the clients, PostgreSQL and the pooler compete for the same 4 CPUs:
+
+| | Direct | Pooler |
+| --- | --- | --- |
+| Steady load, p50 / p99 | 4.4 / 18 ms | 5.9 / 17 ms |
+| Steady load, transactions per second | 3485 | 2964 |
+| New connection per transaction, p50 / p99 | 80 / 266 ms | 65 / 118 ms |
+| New connection per transaction, transactions per second | 146 | 234 |
+
 Repeat it with the number of clients you expect, and with twice as many. Note for both paths p50, p95 and p99, `failed` and `aborted`, and the memory, CPU and connections of the sidecar at the peak. The difference between the two paths is the cost of the pooler. Replace the built-in transaction with your own (`load.sh 60 -f <file>`) if the application does something else, especially if it uses features that need a session, such as `LISTEN`, session advisory locks or `SET`.
 
 ## 6. Move traffic and move it back
