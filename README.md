@@ -43,7 +43,7 @@ The plugin consists of two components:
 ## Prerequisites
 
 - Kubernetes 1.29+ (requires [native sidecar containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) support)
-- [CloudNativePG](https://cloudnative-pg.io/) 1.25+
+- [CloudNativePG](https://cloudnative-pg.io/) 1.31+
 - [cert-manager](https://cert-manager.io/)
 
 ## Installation
@@ -153,7 +153,7 @@ spec:
       owner: app
       postInitSQL:
         - CREATE ROLE doorman_auth WITH LOGIN NOINHERIT
-        # CNPG 1.31+ revokes CONNECT from PUBLIC on new clusters
+        # CNPG revokes CONNECT from PUBLIC
         - GRANT CONNECT ON DATABASE postgres TO doorman_auth
         # One transaction: PostgreSQL grants EXECUTE on new functions to
         # PUBLIC, so the function must never be visible before the REVOKE.
@@ -203,9 +203,9 @@ SELECT has_function_privilege('doorman_auth', 'public.doorman_auth_query(text)',
        has_function_privilege('app', 'public.doorman_auth_query(text)', 'EXECUTE');
 ```
 
-#### Database access on CloudNativePG 1.31+
+#### Database access
 
-New clusters no longer let every role connect to the `postgres` and application
+CloudNativePG does not let every role connect to the `postgres` and application
 databases. Two kinds of role need `CONNECT`:
 
 - `doorman_auth`, on the database set in `authQuery.database` (default `postgres`);
@@ -215,8 +215,7 @@ databases. Two kinds of role need `CONNECT`:
 The example grants it to `doorman_auth` at bootstrap, where the role is created
 by `postInitSQL`. A role created only through `managed.roles` does not exist yet
 at that point: run `GRANT CONNECT ON DATABASE postgres TO doorman_auth` as a
-superuser after CNPG has created it. Upgrading the operator does not change
-privileges on existing databases.
+superuser after CNPG has created it.
 
 See the [examples/](examples/) directory for more configuration samples.
 

@@ -34,7 +34,7 @@ spec:
       owner: app
       postInitSQL:
         - CREATE ROLE doorman_auth WITH LOGIN NOINHERIT
-        # CNPG 1.31+ revokes CONNECT from PUBLIC on new clusters
+        # CNPG revokes CONNECT from PUBLIC
         - GRANT CONNECT ON DATABASE postgres TO doorman_auth
         # One transaction: PostgreSQL grants EXECUTE on new functions to
         # PUBLIC, so the function must never be visible before the REVOKE.
