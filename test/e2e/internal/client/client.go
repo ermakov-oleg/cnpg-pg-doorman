@@ -6,6 +6,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -27,6 +28,7 @@ func NewClient() (client.Client, *kubernetes.Clientset, *rest.Config, error) {
 	_ = appsv1.AddToScheme(scheme)
 	_ = cnpgv1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
+	_ = discoveryv1.AddToScheme(scheme)
 	_ = pgdoormanv1alpha1.AddToScheme(scheme)
 
 	cl, err := client.New(config, client.Options{Scheme: scheme})

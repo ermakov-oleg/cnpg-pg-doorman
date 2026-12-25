@@ -107,9 +107,9 @@ spec:
                     pattern: ^[0-9]+(ms|s|m|h|d)?$
                     type: string
                   maxConnections:
-                    default: 8192
+                    default: 2000
                     description: 'MaxConnections is the maximum number of connections
-                      (default: 8192).'
+                      (default: 2000).'
                     minimum: 1
                     type: integer
                   serverLifetime:
