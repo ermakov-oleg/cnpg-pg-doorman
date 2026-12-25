@@ -67,18 +67,6 @@ helm install cnpg-pg-doorman oci://ghcr.io/ermakov-oleg/charts/cnpg-pg-doorman \
 
 Image tags default to the chart `appVersion` (the release tag), so a released chart pulls the matching plugin and wrapper images. See `chart/values.yaml` for the configurable values (images, replicas, resources, PDB, scheduling).
 
-To upgrade, apply the CRDs of the new version first: Helm installs the CRDs from a chart but never updates them.
-
-```bash
-VERSION=0.5.0 # the version to upgrade to
-helm show crds oci://ghcr.io/ermakov-oleg/charts/cnpg-pg-doorman --version "$VERSION" \
-  | kubectl apply --server-side --force-conflicts -f -
-helm upgrade cnpg-pg-doorman oci://ghcr.io/ermakov-oleg/charts/cnpg-pg-doorman \
-  --version "$VERSION" --namespace cnpg-system
-```
-
-> **Note**: an upgrade that changes the sidecar image makes CNPG perform a rolling update of every cluster that uses the plugin.
-
 The plugin must be installed into the namespace where the CloudNativePG operator runs (usually `cnpg-system`).
 
 > **Note**: do not `kubectl apply -k` the raw `kubernetes/` directory — it is the development kustomization with local `:testing` image names and is guaranteed to ImagePullBackOff outside the e2e setup. Building your own images is covered in [Development](#development).
@@ -312,7 +300,7 @@ task e2e
 # Compare chart and manifest RBAC (requires helm, kubectl, yq and jq)
 task verify-chart
 
-# Test a chart install and an upgrade from the previous release in kind
+# Test a chart install in kind
 task e2e-helm
 ```
 
