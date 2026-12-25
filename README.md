@@ -314,7 +314,13 @@ spec:
   `hostssl` or `hostnossl`, database and user are `all` or a comma-separated list,
   the address is a CIDR range and the method is `scram-sha-256`, `md5` or `reject`.
   The first matching rule decides, a client without a matching rule is rejected.
+  As in PostgreSQL, `md5` also accepts roles with a SCRAM password. Regular
+  expressions and `cert` are not supported: pg_doorman has neither.
   New rules apply to new connections only.
+- **PostgreSQL must accept the pooler.** If `spec.postgresql.pg_hba` of the
+  `Cluster` ends with a `reject` rule, put
+  `host all all 127.0.0.1/32 scram-sha-256` before it (`md5` if roles still have
+  MD5 passwords). Otherwise PostgreSQL rejects every pooled client.
 - **The admin console** is the database `pgdoorman` and needs its own rule. The
   rules also apply to connections from inside the pod.
 - **An invalid rule** is not applied: `Rendered` becomes `False`, and the pooler

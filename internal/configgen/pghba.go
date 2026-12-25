@@ -65,10 +65,18 @@ func normalizeHBARule(rule string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("method must be scram-sha-256, md5 or reject")
 	}
+	// md5 admits SCRAM passwords in PostgreSQL. pg_doorman would skip the rule
+	// for them and go on to the next one, usually a reject.
+	methods := []string{fields[4]}
+	if fields[4] == "md5" {
+		methods = []string{"scram-sha-256", "md5"}
+	}
 	var lines []string
 	for _, database := range strings.Split(fields[1], ",") {
 		for _, user := range strings.Split(fields[2], ",") {
-			lines = append(lines, strings.Join([]string{fields[0], database, user, fields[3], fields[4]}, " "))
+			for _, method := range methods {
+				lines = append(lines, strings.Join([]string{fields[0], database, user, fields[3], method}, " "))
+			}
 		}
 	}
 	return lines, nil

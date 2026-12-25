@@ -13,6 +13,7 @@ import (
 func TestRenderPgHBA(t *testing.T) {
 	got, err := renderPgHBA([]string{
 		"hostssl  app  app,reports   10.0.0.0/8  scram-sha-256",
+		"host all batch 10.1.0.0/16 md5",
 		"host all all fd00::/8 reject",
 	})
 	if err != nil {
@@ -20,6 +21,8 @@ func TestRenderPgHBA(t *testing.T) {
 	}
 	want := "hostssl app app 10.0.0.0/8 scram-sha-256\n" +
 		"hostssl app reports 10.0.0.0/8 scram-sha-256\n" +
+		"host all batch 10.1.0.0/16 scram-sha-256\n" +
+		"host all batch 10.1.0.0/16 md5\n" +
 		"host all all fd00::/8 reject\n" +
 		"host all all 0.0.0.0/0 reject\n" +
 		"host all all ::/0 reject\n"
@@ -41,6 +44,7 @@ func TestRenderPgHBA_Invalid(t *testing.T) {
 		"host all all 10.0.0.0 255.0.0.0 scram-sha-256",
 		"host all all 10.0.0.0/8 trust",
 		"host all all 10.0.0.0/8 cert",
+		"host all /^app--[0-9]+$ 10.0.0.0/8 md5",
 		"host all +admins 10.0.0.0/8 md5",
 		"host sameuser all 10.0.0.0/8 md5",
 		"host all app, 10.0.0.0/8 md5",
