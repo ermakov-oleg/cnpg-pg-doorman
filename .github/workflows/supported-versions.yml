@@ -56,3 +56,27 @@ jobs:
           repo-token: ${{ github.token }}
       - name: Scan the binaries and images
         run: task scan
+
+  # GitHub mails a failed scheduled run only to the author of the schedule.
+  report:
+    name: Report Failure
+    runs-on: ubuntu-latest
+    needs: [minimum, current, scan]
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Weekly check of the supported versions failed
+          BODY: "Failed run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          number=$(gh issue list --state open --author app/github-actions --json number,title \
+            --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY" --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi
