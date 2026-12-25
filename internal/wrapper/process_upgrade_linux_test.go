@@ -63,7 +63,9 @@ func TestUpgradeAdoptsSuccessor(t *testing.T) {
 	waitForPidCount(t, hupLogFor(pidLog), 1)
 	hups := readPids(t, hupLogFor(pidLog))
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+	}
 
 	if got := testutil.ToFloat64(BinaryUpgradesTotal.WithLabelValues("success")) - before; got != 1 {
 		t.Errorf("success upgrades counter delta = %v, want 1", got)
@@ -157,7 +159,9 @@ func TestUpgradeAdoptedProcessExitTriggersRestart(t *testing.T) {
 	// A third pid in the log means the supervisor observed the adopted exit.
 	waitForPidCount(t, pidLog, 3)
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+	}
 
 	if got := testutil.ToFloat64(ProcessRestartsTotal) - restarts; got != 1 {
 		t.Errorf("restart counter delta = %v, want 1", got)
@@ -183,7 +187,9 @@ func TestUpgradeWithoutSuccessorFallsBackToRestart(t *testing.T) {
 	// Fallback: a fresh direct child appears (second pid in the log).
 	waitForPidCount(t, pidLog, 2)
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+	}
 
 	if got := testutil.ToFloat64(BinaryUpgradesTotal.WithLabelValues("failure")) - before; got != 1 {
 		t.Errorf("failure upgrades counter delta = %v, want 1", got)
@@ -248,7 +254,9 @@ func TestFailedAdoptionKillsUnsupervisedSurvivor(t *testing.T) {
 
 	assertKilled(t, survivor)
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunWithRestart returned %v, want context.Canceled", err)
+	}
 }
 
 // assertKilled waits until pid is gone. The survivor re-parented to the test
