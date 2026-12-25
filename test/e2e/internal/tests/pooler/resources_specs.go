@@ -20,6 +20,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
 	internalClient "github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/client"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/cluster"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/command"
@@ -72,6 +73,16 @@ var _ = Describe("pg_doorman sidecar resources", func() {
 		}
 		Fail("no pg-doorman container status")
 		return corev1.ContainerStatus{}
+	}
+	sidecarMemoryLimit := func(pod *corev1.Pod) int64 {
+		GinkgoHelper()
+		for _, c := range pod.Spec.InitContainers {
+			if c.Name == "pg-doorman" {
+				return c.Resources.Limits.Memory().Value()
+			}
+		}
+		Fail("no pg-doorman container")
+		return 0
 	}
 	podReady := func(pod *corev1.Pod) bool {
 		for _, c := range pod.Status.Conditions {
@@ -167,7 +178,6 @@ var _ = Describe("pg_doorman sidecar resources", func() {
 		ensureAdminPasswordSecret(ctx, cl, ns.Name, clusterName)
 		Expect(cl.Create(ctx, newPgDoorman(ns.Name, configName, clusterName))).To(Succeed())
 		c := newCluster(ns.Name, clusterName, configName)
-		c.Spec.Plugins[0].Parameters["sidecarMemoryLimit"] = "none"
 		Expect(cl.Create(ctx, c)).To(Succeed())
 		Eventually(func(g Gomega) {
 			var current cnpgv1.Cluster
@@ -190,37 +200,32 @@ var _ = Describe("pg_doorman sidecar resources", func() {
 			g.Expect(err).NotTo(HaveOccurred())
 		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 
-		report := func(clients int) {
-			GinkgoHelper()
-			out, err := exec(ctx, podName, "pg-doorman",
-				"echo current $(cat /sys/fs/cgroup/memory.current) peak $(cat /sys/fs/cgroup/memory.peak); "+
-					"grep -E '^(anon|shmem|file|sock|kernel) ' /sys/fs/cgroup/memory.stat; ls -l /tmp/bin")
-			Expect(err).NotTo(HaveOccurred())
-			GinkgoWriter.Printf("%d clients: %s\n", clients, strings.ReplaceAll(out, "\n", "; "))
-		}
-		report(0)
+		limit := sidecarMemoryLimit(getPod(ctx, podName))
+		// A few connections stay free for pgbench itself.
+		clients := v1alpha1.DefaultMaxConnections - 10
+		By(fmt.Sprintf("connecting %d clients", clients))
+		_, err := exec(ctx, clientName, "psql", fmt.Sprintf(
+			"PGCONNECT_TIMEOUT=60 pgbench -n -h %s.%s.svc -U app -c %d -j 8 -T 600 -f /tmp/load.sql app >/tmp/pgbench.log 2>&1 & echo $! >/tmp/pid",
+			poolerServiceName(clusterName), ns.Name, clients))
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func(g Gomega) {
+			out, err := exec(ctx, clientName, "psql", "cat /proc/net/tcp /proc/net/tcp6 | awk '$4==\"01\"' | wc -l")
+			g.Expect(err).NotTo(HaveOccurred())
+			n, err := strconv.Atoi(strings.TrimSpace(out))
+			g.Expect(err).NotTo(HaveOccurred())
+			log, _ := exec(ctx, clientName, "psql", "tail -5 /tmp/pgbench.log")
+			g.Expect(n).To(BeNumerically(">=", clients), log)
+		}).WithTimeout(4 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+		time.Sleep(20 * time.Second)
 
-		host := poolerServiceName(clusterName) + "." + ns.Name + ".svc"
-		for _, clients := range []int{1000, 2000, 4000, 8000} {
-			By(fmt.Sprintf("connecting %d clients", clients))
-			_, err := exec(ctx, clientName, "psql", fmt.Sprintf(
-				"PGCONNECT_TIMEOUT=60 pgbench -n -h %s -U app -c %d -j 8 -T 600 -f /tmp/load.sql app >/tmp/pgbench.log 2>&1 & echo $! >/tmp/pid",
-				host, clients))
-			Expect(err).NotTo(HaveOccurred())
-			Eventually(func(g Gomega) {
-				out, err := exec(ctx, clientName, "psql", "cat /proc/net/tcp /proc/net/tcp6 | awk '$4==\"01\"' | wc -l")
-				g.Expect(err).NotTo(HaveOccurred())
-				n, err := strconv.Atoi(strings.TrimSpace(out))
-				g.Expect(err).NotTo(HaveOccurred())
-				log, _ := exec(ctx, clientName, "psql", "tail -5 /tmp/pgbench.log")
-				g.Expect(n).To(BeNumerically(">=", clients), log)
-			}).WithTimeout(4 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
-			time.Sleep(20 * time.Second)
-			report(clients)
-			_, err = exec(ctx, clientName, "psql", "kill $(cat /tmp/pid)")
-			Expect(err).NotTo(HaveOccurred())
-			time.Sleep(5 * time.Second)
-		}
+		out, err := exec(ctx, podName, "pg-doorman", "cat /sys/fs/cgroup/memory.peak")
+		Expect(err).NotTo(HaveOccurred())
+		peak, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoWriter.Printf("%d clients: peak %d of %d bytes\n", clients, peak, limit)
+		// The query buffers of pg_doorman must still fit.
+		const queryBuffers = 256 << 20
+		Expect(peak+queryBuffers).To(BeNumerically("<", limit))
 		Expect(sidecarStatus(getPod(ctx, podName)).RestartCount).To(Equal(before))
 	})
 })
