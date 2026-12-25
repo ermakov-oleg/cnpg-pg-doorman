@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -794,5 +795,96 @@ var _ = Describe("pg_doorman pooler", func() {
 		err := cl.Create(ctx, cr)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("poolMode"))
+	})
+
+	// Test 17: PostgreSQL does not depend on the rendered pooler Secret
+	It("should keep PostgreSQL available while the pooler config is missing", func(ctx SpecContext) {
+		const clusterName, configName, secretName = "test-no-config", "cr-no-config", "no-config-admin"
+
+		expectClusterReady := func() {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var current cnpgv1.Cluster
+				g.Expect(cl.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: ns.Name}, &current)).To(Succeed())
+				g.Expect(cluster.IsReady(current)).To(BeTrue())
+			}).WithTimeout(10 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		podByRole := func(role string) string {
+			GinkgoHelper()
+			name, ok := getPodNameByRole(ctx, cl, ns.Name, clusterName, role)
+			Expect(ok).To(BeTrue(), "no "+role+" pod")
+			return name
+		}
+		expectDirectAccess := func(podName string) {
+			GinkgoHelper()
+			stdout, _, err := command.ExecuteInContainer(ctx, clientset, restConfig,
+				command.ContainerLocator{NamespaceName: ns.Name, PodName: podName, ContainerName: "postgres"},
+				nil, []string{"psql", "-U", "postgres", "-tAc", "SELECT 1"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(stdout)).To(Equal("1"))
+		}
+		expectPooler := func(podName string) {
+			GinkgoHelper()
+			password := getAppPassword(ctx, cl, ns.Name, clusterName)
+			Eventually(func(g Gomega) {
+				stdout, _, err := psqlViaPooler(ctx, clientset, restConfig, ns.Name, podName, password, "app", "app", "SELECT 1")
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(strings.TrimSpace(stdout)).To(Equal("1"))
+			}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		renderedKey := types.NamespacedName{Name: clusterName + "-doorman-config", Namespace: ns.Name}
+		deleteSecret := func(name string) {
+			GinkgoHelper()
+			Expect(cl.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Name}})).To(Succeed())
+		}
+
+		By("bootstrapping a cluster whose PgDoorman references a missing Secret")
+		Expect(cl.Create(ctx, newPgDoormanWithSecretRef(ns.Name, configName, clusterName, secretName))).To(Succeed())
+		Expect(cl.Create(ctx, newClusterWithInstances(ns.Name, clusterName, configName, 2))).To(Succeed())
+		expectClusterReady()
+		Expect(apierrors.IsNotFound(cl.Get(ctx, renderedKey, &corev1.Secret{}))).To(BeTrue(),
+			"the config must not be rendered without its input Secret")
+		expectDirectAccess(podByRole("primary"))
+		expectDirectAccess(podByRole("replica"))
+
+		By("creating the missing Secret and waiting for the pooler to come up")
+		Expect(cl.Create(ctx, newPasswordSecret(ns.Name, secretName, clusterName, "first"))).To(Succeed())
+		expectPooler(podByRole("primary"))
+
+		By("deleting the PgDoorman and the rendered Secret: the Secret is restored")
+		Expect(cl.Delete(ctx, &pgdoormanv1alpha1.PgDoorman{
+			ObjectMeta: metav1.ObjectMeta{Name: configName, Namespace: ns.Name},
+		})).To(Succeed())
+		deleteSecret(renderedKey.Name)
+		Eventually(func() error {
+			return cl.Get(ctx, renderedKey, &corev1.Secret{})
+		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+
+		By("deleting the input Secret too, so that the config cannot be rendered")
+		deleteSecret(secretName)
+		Eventually(func(g Gomega) {
+			var cr pgdoormanv1alpha1.PgDoorman
+			g.Expect(cl.Get(ctx, types.NamespacedName{Name: configName, Namespace: ns.Name}, &cr)).To(Succeed())
+			g.Expect(meta.IsStatusConditionFalse(cr.Status.Conditions, "Rendered")).To(BeTrue())
+		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		deleteSecret(renderedKey.Name)
+
+		By("replacing the replica pod")
+		replicaKey := types.NamespacedName{Name: podByRole("replica"), Namespace: ns.Name}
+		var replica corev1.Pod
+		Expect(cl.Get(ctx, replicaKey, &replica)).To(Succeed())
+		Expect(cl.Delete(ctx, &replica)).To(Succeed())
+		Eventually(func(g Gomega) {
+			var current corev1.Pod
+			g.Expect(cl.Get(ctx, replicaKey, &current)).To(Succeed())
+			g.Expect(current.UID).NotTo(Equal(replica.UID))
+		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		expectClusterReady()
+		expectDirectAccess(replicaKey.Name)
+		Expect(getSidecarLogs(ctx, clientset, ns.Name, replicaKey.Name)).To(ContainSubstring("pooler is offline"))
+
+		By("restoring the input Secret and waiting for the pooler on the new pod")
+		Expect(cl.Create(ctx, newPasswordSecret(ns.Name, secretName, clusterName, "second"))).To(Succeed())
+		expectPooler(replicaKey.Name)
 	})
 })

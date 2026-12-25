@@ -265,3 +265,24 @@ func TestInjectSidecarScratchIsTmpfs(t *testing.T) {
 	}
 	t.Fatal("scratch volume not found")
 }
+
+// A missing required Secret volume keeps the whole pod, PostgreSQL included,
+// from starting.
+func TestInjectSidecarSecretVolumesAreOptional(t *testing.T) {
+	spec := &corev1.PodSpec{}
+	injectSidecar(spec, testPluginConfig(), testCluster())
+
+	found := 0
+	for _, v := range spec.Volumes {
+		if v.Secret == nil {
+			continue
+		}
+		found++
+		if v.Secret.Optional == nil || !*v.Secret.Optional {
+			t.Errorf("secret volume %q must be optional", v.Name)
+		}
+	}
+	if found != 2 {
+		t.Errorf("found %d secret volumes, want the config and the TLS one", found)
+	}
+}
