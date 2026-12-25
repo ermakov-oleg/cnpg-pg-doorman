@@ -17,6 +17,10 @@ spec:
       maxUnavailable: 0
   template:
     metadata:
+      annotations:
+        # SIDECAR_IMAGE is read from a Secret at startup: without this a
+        # sidecar-only change would leave running replicas on the old image.
+        checksum/sidecar-image: {{ include "cnpg-pg-doorman.sidecarImage" . | sha256sum }}
       labels:
         {{- include "cnpg-pg-doorman.selectorLabels" . | nindent 8 }}
     spec:
