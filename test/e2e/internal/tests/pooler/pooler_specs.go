@@ -228,6 +228,45 @@ var _ = Describe("pg_doorman pooler", func() {
 		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	})
 
+	// Installation smoke test: also run against the Helm chart (task e2e-helm).
+	It("should render the config and serve connections through the pooler Service", Label("smoke"), func(ctx SpecContext) {
+		const clusterName, configName = "test-smoke", "cr-smoke"
+		createClusterAndWait(ctx, cl, ns, clusterName, configName)
+
+		By("checking the Rendered condition")
+		Eventually(func(g Gomega) {
+			var cr pgdoormanv1alpha1.PgDoorman
+			g.Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: configName}, &cr)).To(Succeed())
+			g.Expect(meta.IsStatusConditionTrue(cr.Status.Conditions, "Rendered")).To(BeTrue())
+		}).WithTimeout(time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+
+		By("checking the sidecar image")
+		podName := getPodName(ctx, cl, ns.Name, clusterName)
+		var pod corev1.Pod
+		Expect(cl.Get(ctx, types.NamespacedName{Namespace: ns.Name, Name: podName}, &pod)).To(Succeed())
+		var sidecarImage string
+		for _, c := range pod.Spec.InitContainers {
+			if c.Name == "pg-doorman" {
+				sidecarImage = c.Image
+			}
+		}
+		Expect(sidecarImage).To(Equal("pg-doorman-wrapper:testing"))
+
+		By("connecting through the pooler Service")
+		password := getAppPassword(ctx, cl, ns.Name, clusterName)
+		Eventually(func(g Gomega) {
+			stdout, _, err := command.ExecuteInContainer(ctx, clientset, restConfig,
+				command.ContainerLocator{NamespaceName: ns.Name, PodName: podName, ContainerName: "postgres"},
+				nil,
+				[]string{"sh", "-c", fmt.Sprintf(
+					"PGPASSWORD=%s PGCONNECT_TIMEOUT=5 psql -h %s -p 5432 -U app -d app -tAc 'SELECT current_user'",
+					password, poolerServiceName(clusterName))},
+			)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(strings.TrimSpace(stdout)).To(Equal("app"))
+		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	})
+
 	// Test 3: Auth query works
 	It("should authenticate users via auth_query", func(ctx SpecContext) {
 		createClusterAndWait(ctx, cl, ns, "test-auth", "cr-auth")

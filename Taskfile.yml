@@ -133,6 +133,25 @@ tasks:
         -ginkgo.v
         ./...
 
+  verify-chart:
+    desc: Compare chart and manifest RBAC, check that a sidecar image change rolls the plugin
+    cmds:
+      - helm lint chart
+      - bash test/chart/verify.sh
+
+  e2e-helm:
+    desc: Install the chart in kind and run the smoke e2e specs against it
+    deps:
+      - load-images
+      - install-cert-manager
+      - install-cnpg
+    cmds:
+      - >
+        helm install pg-doorman chart --namespace cnpg-system --wait --timeout 5m
+        --set image.repository=pg-doorman-plugin --set image.tag=testing
+        --set sidecarImage.repository=pg-doorman-wrapper --set sidecarImage.tag=testing
+      - cd test/e2e && go test -v -count=1 -timeout 15m -tags e2e -ginkgo.v -ginkgo.label-filter=smoke ./...
+
   clean:
     desc: Clean up kind cluster
     cmds:
