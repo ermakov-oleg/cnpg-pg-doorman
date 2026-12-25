@@ -43,7 +43,7 @@ The plugin consists of two components:
 ## Prerequisites
 
 - Kubernetes 1.29+ (requires [native sidecar containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) support)
-- [CloudNativePG](https://cloudnative-pg.io/) 1.25+
+- [CloudNativePG](https://cloudnative-pg.io/) 1.31+
 - [cert-manager](https://cert-manager.io/)
 
 ## Installation
@@ -153,14 +153,23 @@ spec:
       owner: app
       postInitSQL:
         - CREATE ROLE doorman_auth WITH LOGIN NOINHERIT
+        # CNPG revokes CONNECT from PUBLIC
+        - GRANT CONNECT ON DATABASE postgres TO doorman_auth
+        # One transaction: PostgreSQL grants EXECUTE on new functions to
+        # PUBLIC, so the function must never be visible before the REVOKE.
+        # No dollar quoting: CNPG passes the SQL in the container command,
+        # where Kubernetes turns $$ into $.
         - |
+          BEGIN;
           CREATE OR REPLACE FUNCTION public.doorman_auth_query(username TEXT)
           RETURNS TABLE (usename name, passwd text)
           SECURITY DEFINER
-          SET search_path = pg_catalog
+          SET search_path = pg_catalog, pg_temp
           LANGUAGE SQL
-          AS $$ SELECT usename, passwd FROM pg_shadow WHERE usename = $1 $$
-        - GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth
+          AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s WHERE s.usename = $1';
+          REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
+          COMMIT;
 
   storage:
     size: 10Gi
@@ -170,6 +179,36 @@ spec:
 > pod network namespace is shared with all sidecars, and the `SECURITY DEFINER`
 > auth function exposes password hashes of every role — always require
 > `scram-sha-256` with a real password as shown above.
+
+#### Auth function privileges
+
+`doorman_auth_query` runs with the privileges of its owner and returns password
+hashes, so only the authentication role may execute it. PostgreSQL grants
+`EXECUTE` on every new function to `PUBLIC`, see
+[Writing SECURITY DEFINER Functions Safely](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY).
+
+The example revokes that grant in the same transaction that creates the function.
+To check the privileges, run this in the database that contains the function
+(`postgres` in the example). The first column must be `t`, the second `f`:
+
+```sql
+SELECT has_function_privilege('doorman_auth', 'public.doorman_auth_query(text)', 'EXECUTE'),
+       has_function_privilege('app', 'public.doorman_auth_query(text)', 'EXECUTE');
+```
+
+#### Database access
+
+CloudNativePG does not let every role connect to the `postgres` and application
+databases. Two kinds of role need `CONNECT`:
+
+- `doorman_auth`, on the database set in `authQuery.database` (default `postgres`);
+- every application role, on the databases it uses through the pooler. The owner
+  of a database already has it.
+
+The example grants it to `doorman_auth` at bootstrap, where the role is created
+by `postInitSQL`. A role created only through `managed.roles` does not exist yet
+at that point: run `GRANT CONNECT ON DATABASE postgres TO doorman_auth` as a
+superuser after CNPG has created it.
 
 See the [examples/](examples/) directory for more configuration samples.
 
