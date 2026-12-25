@@ -185,18 +185,9 @@ hashes, so only the authentication role may execute it. PostgreSQL grants
 `EXECUTE` on every new function to `PUBLIC`, see
 [Writing SECURITY DEFINER Functions Safely](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY).
 
-Clusters bootstrapped with an earlier version of this example still have the
-default grant. As a superuser, run this in every database that contains the
-function (`postgres` in the example above):
-
-```sql
-BEGIN;
-REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
-COMMIT;
-```
-
-Check the result in the same database. The first column must be `t`, the second `f`:
+The example revokes that grant in the same transaction that creates the function.
+To check the privileges, run this in the database that contains the function
+(`postgres` in the example). The first column must be `t`, the second `f`:
 
 ```sql
 SELECT has_function_privilege('doorman_auth', 'public.doorman_auth_query(text)', 'EXECUTE'),
