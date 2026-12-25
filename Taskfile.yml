@@ -10,7 +10,7 @@ vars:
   PLUGIN_NEXT_IMAGE: pg-doorman-plugin:testing-next
   WRAPPER_IMAGE: pg-doorman-wrapper:testing
   # renovate: datasource=github-releases depName=cert-manager/cert-manager
-  CERT_MANAGER_VERSION: v1.21.1
+  CERT_MANAGER_VERSION: v1.22.0
   # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.*)$
   CNPG_VERSION: "1.30.0"
   # renovate: datasource=go depName=sigs.k8s.io/controller-tools
