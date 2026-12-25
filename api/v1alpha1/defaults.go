@@ -11,7 +11,7 @@ const (
 	DefaultAuthQueryDatabase = "postgres"
 	DefaultAuthQueryPoolSize = 2
 
-	DefaultMaxConnections  = 8192
+	DefaultMaxConnections  = 2000
 	DefaultWorkerThreads   = 4
 	DefaultConnectTimeout  = "3s"
 	DefaultIdleTimeout     = "5m"

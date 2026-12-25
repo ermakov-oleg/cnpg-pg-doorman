@@ -317,6 +317,59 @@ error earlier in the loop delays the failover:
 An invalid or missing `PgDoorman` holds the creation of a new cluster only. For a
 running cluster the plugin logs the problem and lets CNPG continue.
 
+### Sidecar memory
+
+The default limit of `512Mi` fits the default `maxConnections` of 2000. Measured
+with TLS clients that run a 1 KB query every 5 seconds:
+
+| Clients | Memory of the sidecar |
+| ------- | --------------------- |
+| 0       | 19 MiB                |
+| 1000    | 104 MiB               |
+| 2000    | 203 MiB               |
+| 4000    | 380 MiB               |
+| 8000    | 725 MiB               |
+
+Plan the limit for more clients as the sum of:
+
+- 20 MiB for the processes and the pg_doorman binary, which lies in a memory
+  volume, plus 12 MiB for a second copy during an in-place upgrade;
+- 256 MiB for query buffers. pg_doorman caps them itself at this size, and only
+  large queries and results use them;
+- 0.1 MiB per client connection.
+
+For example, 8000 clients need `sidecarMemoryLimit: 1200Mi`. Set
+`sidecarMemoryRequest` to the usage you see in normal operation: a pod above its
+request is evicted earlier when the node runs out of memory.
+
+### When the sidecar stops
+
+The pooler runs in the PostgreSQL pod, and Kubernetes counts it in the readiness
+of the pod. When the sidecar container stops, for example because it exceeds its
+memory limit:
+
+- PostgreSQL keeps running and is not restarted, but the pod is not Ready. Until
+  the sidecar is back, the instance leaves **all** Services, including `-rw` and
+  `-ro`. Open direct sessions stay, pooled sessions are closed.
+- Kubernetes restarts the container. The first restart is immediate, repeated
+  ones wait 10 seconds and then up to 5 minutes. In the e2e tests the pod was not
+  Ready for less than a second after an exit and for 12 seconds after a second
+  stop in a row.
+- CNPG does not fail over while PostgreSQL itself is healthy, and does not
+  replace a pod that is not Ready. If the sidecar cannot start at all, correct
+  its parameters and delete the pod yourself.
+
+A crash of the pg_doorman process alone does not stop the container: the wrapper
+starts it again and the pod stays Ready.
+
+Alert on restarts of the `pg-doorman` container, for example with kube-state-metrics:
+
+```promql
+increase(kube_pod_init_container_status_restarts_total{container="pg-doorman"}[15m]) > 0
+```
+
+and on its memory usage close to the limit (`container_memory_working_set_bytes`).
+
 ## Monitoring
 
 pg_doorman exposes Prometheus metrics on the `metricsPort` (default `9127`),
@@ -345,7 +398,7 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 | `sidecarCpuRequest`    | `100m`  | Sidecar CPU request                |
 | `sidecarMemoryRequest` | `128Mi` | Sidecar memory request             |
 | `sidecarCpuLimit`      | —       | Sidecar CPU limit (unset by default: a hard CPU cap throttles pooled traffic) |
-| `sidecarMemoryLimit`   | `512Mi` | Sidecar memory limit; `none` removes it |
+| `sidecarMemoryLimit`   | `512Mi` | Sidecar memory limit; `none` removes it. See [Sidecar memory](#sidecar-memory) |
 | `logLevel`             | `info`  | Log level of pg_doorman and the wrapper (`error`/`warn`/`info`/`debug`/`trace`) |
 | `sidecarImage`         | image of the plugin release | Sidecar image of this cluster, for a [staged upgrade or a rollback](docs/upgrades.md) |
 | `inPlaceUpgrades`      | `false` | Upgrade the pg_doorman binary of running sidecars without a pod restart |
@@ -389,7 +442,7 @@ Parameters passed via `spec.plugins[].parameters` in the CNPG Cluster:
 
 | Field              | Default     | Description                        |
 | ------------------ | ----------- | ---------------------------------- |
-| `maxConnections`   | `8192`      | Maximum total connections           |
+| `maxConnections`   | `2000`      | Maximum client connections. Raise it together with the memory limit, see [Sidecar memory](#sidecar-memory) |
 | `workerThreads`    | `4`         | Number of worker threads            |
 | `connectTimeout`   | `3s`        | Backend connection timeout          |
 | `idleTimeout`      | `5m`        | Idle connection timeout             |

@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: pgdoormen.pg-doorman.cnpg.io
 spec:
   group: pg-doorman.cnpg.io
@@ -107,9 +107,9 @@ spec:
                     pattern: ^[0-9]+(ms|s|m|h|d)?$
                     type: string
                   maxConnections:
-                    default: 8192
+                    default: 2000
                     description: 'MaxConnections is the maximum number of connections
-                      (default: 8192).'
+                      (default: 2000).'
                     minimum: 1
                     type: integer
                   serverLifetime:
