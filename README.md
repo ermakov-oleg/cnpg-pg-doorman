@@ -344,6 +344,26 @@ be deleted. The `<cluster>-doorman-config` and `<cluster>-doorman-auth` Secrets
 stay until the Cluster is deleted: pods that are not replaced yet and
 `managed.roles` still use them. When you enable the plugin again, both are reused.
 
+### Failover and switchover
+
+When the primary changes, clients behind the pooler Service see the same as
+clients of `<cluster>-rw`: open sessions end, and new connections fail until the
+new primary accepts writes. Measured by the e2e tests with two instances in kind,
+as the longest time between two successful writes:
+
+| Event | Pooler Service | `-rw` Service |
+| ----- | -------------- | ------------- |
+| Switchover | 4.0 s | 4.3 s |
+| Loss of the primary pod | 3.1 s | 3.1 s |
+
+These are not guarantees: a lost node or network partition also needs the time
+CNPG takes to detect it. For the application this means:
+
+- Reconnect after an error, with a connect timeout of a few seconds and a short
+  pause between the attempts.
+- Repeat a transaction only if that is safe: when the connection ends during
+  `COMMIT`, the application does not know its result.
+
 ### What can delay a failover
 
 The CNPG operator elects a new primary at the end of its reconcile loop, so an
@@ -353,6 +373,10 @@ error earlier in the loop delays the failover:
   reconcile of a cluster that uses it. Keep at least two replicas (the default)
   and alert on the availability of the plugin Deployment. The cluster shows the
   phase `Cluster cannot proceed to reconciliation due to an error while interacting with plugins`.
+  Without the plugin the running clusters keep serving, but a lost primary is not
+  replaced and its Services accept no writes. CNPG continues within seconds after
+  the plugin is back. If the plugin cannot be restored, remove it from the
+  `Cluster`, see [Removing the plugin](#removing-the-plugin).
 - **A managed Service cannot be reconciled**, for example because its name is
   already taken by a Service of another owner. This applies to the pooler
   Service in the same way as to the Services CNPG creates itself. Alert on
