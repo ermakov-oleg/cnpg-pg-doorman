@@ -3,22 +3,20 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	"github.com/cloudnative-pg/cnpg-i/pkg/reconciler"
 	machineryapi "github.com/cloudnative-pg/machinery/pkg/api"
-	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	apierrs "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
-	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/specs"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/pkg/metadata"
 )
 
@@ -133,96 +131,69 @@ func TestPreContinuesForNonClusterKind(t *testing.T) {
 	}
 }
 
-func TestPreEnsuresServiceAndRemovesLegacyRBAC(t *testing.T) {
+func TestPreContinuesWithValidConfig(t *testing.T) {
 	t.Setenv("SIDECAR_IMAGE", "wrapper:test")
 	r := newImplementation(t, pgDoormanWithSecret("app-secret"))
-	ctx := context.Background()
-	request := clusterRequest(t, clusterWithPlugin())
 
-	// Pre-create legacy RBAC as if left over from the pre-rendered-config era.
-	legacyRole := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
-		Namespace: testNamespace, Name: specs.GetRBACName(testCluster),
-	}}
-	legacyBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
-		Namespace: testNamespace, Name: specs.GetRBACName(testCluster),
-	}}
-	if err := r.Client.Create(ctx, legacyRole); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Client.Create(ctx, legacyBinding); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := r.Pre(ctx, request)
+	result, err := r.Pre(context.Background(), clusterRequest(t, clusterWithPlugin()))
 	if err != nil {
 		t.Fatalf("Pre returned error: %v", err)
 	}
 	if result.Behavior != reconciler.ReconcilerHooksResult_BEHAVIOR_CONTINUE {
-		t.Fatalf("behavior = %v, want BEHAVIOR_CONTINUE", result.Behavior)
-	}
-
-	rbacKey := client.ObjectKey{Namespace: testNamespace, Name: specs.GetRBACName(testCluster)}
-	svcKey := client.ObjectKey{Namespace: testNamespace, Name: specs.GetServiceName(testCluster)}
-
-	// Pods get zero RBAC now: legacy Role/RoleBinding must be gone.
-	var role rbacv1.Role
-	if err := r.Client.Get(ctx, rbacKey, &role); !apierrs.IsNotFound(err) {
-		t.Errorf("legacy role must be deleted, got err=%v", err)
-	}
-	var roleBinding rbacv1.RoleBinding
-	if err := r.Client.Get(ctx, rbacKey, &roleBinding); !apierrs.IsNotFound(err) {
-		t.Errorf("legacy rolebinding must be deleted, got err=%v", err)
-	}
-
-	var svc corev1.Service
-	if err := r.Client.Get(ctx, svcKey, &svc); err != nil {
-		t.Fatalf("service not created: %v", err)
-	}
-	if len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].TargetPort.IntValue() != 6432 {
-		t.Errorf("service ports = %+v, want single port targeting 6432", svc.Spec.Ports)
-	}
-
-	// Second Pre must succeed without touching the Service.
-	if _, err := r.Pre(ctx, request); err != nil {
-		t.Fatalf("second Pre returned error: %v", err)
-	}
-	var svc2 corev1.Service
-	if err := r.Client.Get(ctx, svcKey, &svc2); err != nil {
-		t.Fatal(err)
-	}
-	if svc2.ResourceVersion != svc.ResourceVersion {
-		t.Errorf("service resourceVersion changed on idempotent Pre: %s -> %s", svc.ResourceVersion, svc2.ResourceVersion)
+		t.Errorf("behavior = %v, want BEHAVIOR_CONTINUE", result.Behavior)
 	}
 }
 
-func TestPreCleansUpResourcesWhenPluginDisabled(t *testing.T) {
-	t.Setenv("SIDECAR_IMAGE", "wrapper:test")
-	r := newImplementation(t, pgDoormanWithSecret("app-secret"))
-	ctx := context.Background()
+// Pooler problems hold the creation of a cluster but never a running one: an
+// error from Pre stops the CNPG reconcile loop before failover handling.
+func TestPreConfigProblems(t *testing.T) {
+	foreign := pgDoormanWithSecret("app-secret")
+	foreign.Spec.ClusterRef.Name = "other"
+	badPort := clusterWithPlugin()
+	badPort.Spec.Plugins[0].Parameters["poolerPort"] = "not-a-number"
 
-	if _, err := r.Pre(ctx, clusterRequest(t, clusterWithPlugin())); err != nil {
-		t.Fatalf("Pre with enabled plugin: %v", err)
+	apiDown := fake.NewClientBuilder().WithScheme(newTestScheme(t)).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+				return errors.New("api unavailable")
+			},
+		}).Build()
+
+	for name, tc := range map[string]struct {
+		impl    Implementation
+		cluster *cnpgv1.Cluster
+	}{
+		"invalid parameters": {newImplementation(t, pgDoormanWithSecret("app-secret")), badPort},
+		"foreign PgDoorman":  {newImplementation(t, foreign), clusterWithPlugin()},
+		"API error":          {Implementation{Client: apiDown}, clusterWithPlugin()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SIDECAR_IMAGE", "wrapper:test")
+			if _, err := tc.impl.Pre(context.Background(), clusterRequest(t, tc.cluster)); err == nil {
+				t.Error("cluster creation must be held")
+			}
+
+			tc.cluster.Status.CurrentPrimary = testCluster + "-1"
+			result, err := tc.impl.Pre(context.Background(), clusterRequest(t, tc.cluster))
+			if err != nil {
+				t.Fatalf("a running cluster must not be blocked, got %v", err)
+			}
+			if result.Behavior != reconciler.ReconcilerHooksResult_BEHAVIOR_CONTINUE {
+				t.Errorf("behavior = %v, want CONTINUE for a running cluster", result.Behavior)
+			}
+		})
 	}
+}
 
-	result, err := r.Pre(ctx, clusterRequest(t, clusterWithoutPlugin()))
+func TestPreContinuesWhenPluginDisabled(t *testing.T) {
+	r := newImplementation(t)
+
+	result, err := r.Pre(context.Background(), clusterRequest(t, clusterWithoutPlugin()))
 	if err != nil {
-		t.Fatalf("Pre with disabled plugin: %v", err)
+		t.Fatalf("Pre returned error: %v", err)
 	}
 	if result.Behavior != reconciler.ReconcilerHooksResult_BEHAVIOR_CONTINUE {
 		t.Errorf("behavior = %v, want BEHAVIOR_CONTINUE", result.Behavior)
-	}
-
-	rbacKey := client.ObjectKey{Namespace: testNamespace, Name: specs.GetRBACName(testCluster)}
-	svcKey := client.ObjectKey{Namespace: testNamespace, Name: specs.GetServiceName(testCluster)}
-
-	if err := r.Client.Get(ctx, rbacKey, &rbacv1.Role{}); !apierrs.IsNotFound(err) {
-		t.Errorf("role still present after cleanup, err = %v", err)
-	}
-	if err := r.Client.Get(ctx, rbacKey, &rbacv1.RoleBinding{}); !apierrs.IsNotFound(err) {
-		t.Errorf("rolebinding still present after cleanup, err = %v", err)
-	}
-	if err := r.Client.Get(ctx, svcKey, &corev1.Service{}); !apierrs.IsNotFound(err) {
-		t.Errorf("service still present after cleanup, err = %v", err)
 	}
 }
 

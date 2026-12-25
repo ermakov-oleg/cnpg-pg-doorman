@@ -21,7 +21,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	pgdoormanv1alpha1 "github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
-	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/specs"
 	internalClient "github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/client"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/cluster"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/test/e2e/internal/command"
@@ -260,7 +259,7 @@ var _ = Describe("pg_doorman pooler", func() {
 				nil,
 				[]string{"sh", "-c", fmt.Sprintf(
 					"PGPASSWORD=%s PGCONNECT_TIMEOUT=5 psql -h %s -p 5432 -U app -d app -tAc 'SELECT current_user'",
-					password, specs.GetServiceName(clusterName))},
+					password, poolerServiceName(clusterName))},
 			)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(strings.TrimSpace(stdout)).To(Equal("app"))
