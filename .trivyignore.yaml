@@ -1,0 +1,3 @@
+# Accepted vulnerabilities, see docs/releasing.md. Every entry needs a statement
+# and an expired_at date.
+vulnerabilities: []

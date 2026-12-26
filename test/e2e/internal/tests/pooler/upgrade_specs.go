@@ -190,7 +190,7 @@ func initContainerRestartCount(pod *corev1.Pod, name string) int32 {
 
 // The scenarios below mutate the shared plugin Deployment, so they run
 // ordered and serially, and AfterAll restores the original image.
-var _ = Describe("in-place binary upgrade", Ordered, Serial, func() {
+var _ = Describe("in-place binary upgrade", Ordered, Serial, Label("operations"), func() {
 	const (
 		configName  = "cr-upgrade"
 		clusterName = "test-upgrade"
@@ -345,7 +345,7 @@ var _ = Describe("in-place binary upgrade", Ordered, Serial, func() {
 })
 
 // Changes the shared plugin Deployment, so it runs serially.
-var _ = Describe("staged sidecar rollout", Serial, func() {
+var _ = Describe("staged sidecar rollout", Serial, Label("operations"), func() {
 	const (
 		sidecarImageCurrent = "pg-doorman-wrapper:testing"
 		sidecarImageNext    = "pg-doorman-wrapper:testing-next"

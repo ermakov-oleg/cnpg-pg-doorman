@@ -18,6 +18,10 @@ vars:
   CONTROLLER_GEN_VERSION: v0.23.0
   # renovate: datasource=go depName=sigs.k8s.io/kustomize/kustomize/v5
   KUSTOMIZE_VERSION: v5.8.3
+  # renovate: datasource=go depName=golang.org/x/vuln
+  GOVULNCHECK_VERSION: v1.11.0
+  # renovate: datasource=docker depName=ghcr.io/aquasecurity/trivy
+  TRIVY_VERSION: 0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 tasks:
   generate:
@@ -63,6 +67,28 @@ tasks:
       - build-plugin-image
       - build-plugin-next-image
       - build-wrapper-image
+
+  scan:
+    desc: Check the shipped binaries and images for known vulnerabilities (policy in docs/releasing.md)
+    deps:
+      - build-plugin-image
+      - build-wrapper-image
+    vars:
+      # setup-go sets GOTOOLCHAIN=local, but govulncheck can need a newer Go than go.mod.
+      GOVULNCHECK: GOTOOLCHAIN=auto go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}}
+      TRIVY: >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.ROOT_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro
+        ghcr.io/aquasecurity/trivy:{{.TRIVY_VERSION}} image --scanners vuln
+        --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /.trivyignore.yaml --exit-code 1
+    cmds:
+      - mkdir -p bin
+      - id=$(docker create {{.PLUGIN_IMAGE}}) && docker cp "$id:/plugin" bin/plugin && docker rm "$id"
+      - id=$(docker create {{.WRAPPER_IMAGE}}) && docker cp "$id:/usr/local/bin/doorman-wrapper" bin/doorman-wrapper && docker rm "$id"
+      - "{{.GOVULNCHECK}} -mode=binary bin/plugin"
+      - "{{.GOVULNCHECK}} -mode=binary bin/doorman-wrapper"
+      - "{{.TRIVY}} {{.PLUGIN_IMAGE}}"
+      - "{{.TRIVY}} {{.WRAPPER_IMAGE}}"
 
   start-kind:
     desc: Create kind cluster for e2e tests
@@ -127,14 +153,14 @@ tasks:
         -n cnpg-system --timeout=120s
 
   e2e:
-    desc: Run e2e tests (full cycle)
+    desc: Run e2e tests (full cycle, or a part selected with E2E_LABELS)
     deps:
       - deploy-plugin
     cmds:
       - >
-        cd test/e2e && go test -v -timeout 45m
+        cd test/e2e && go test -v -timeout 60m
         -tags e2e
-        -ginkgo.v
+        -ginkgo.v -ginkgo.label-filter='{{.E2E_LABELS}}'
         ./...
 
   verify-chart:

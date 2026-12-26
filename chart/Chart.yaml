@@ -6,7 +6,7 @@ description: CloudNativePG plugin that adds a pg_doorman connection pooler sidec
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-kubeVersion: ">= 1.29.0-0"
+kubeVersion: ">= 1.33.0-0"
 home: https://github.com/ermakov-oleg/cnpg-pg-doorman
 sources:
   - https://github.com/ermakov-oleg/cnpg-pg-doorman
