@@ -171,11 +171,10 @@ func TestGenerate_WithPasswords(t *testing.T) {
 func TestGenerate_CustomGeneral(t *testing.T) {
 	spec := &v1alpha1.PgDoormanSpec{
 		General: &v1alpha1.GeneralSpec{
-			WorkerThreads:   ptr.To(8),
-			ConnectTimeout:  "5s",
-			IdleTimeout:     "10m",
-			ServerLifetime:  "15m",
-			ShutdownTimeout: "30s",
+			WorkerThreads:  ptr.To(8),
+			ConnectTimeout: "5s",
+			IdleTimeout:    "10m",
+			ServerLifetime: "15m",
 		},
 		Prometheus: &v1alpha1.PrometheusSpec{
 			Enabled: ptr.To(false),

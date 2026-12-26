@@ -24,16 +24,12 @@ const binaryTestTimeout = 10 * time.Second
 // the file extension and would parse anything else as TOML.
 const CandidateSuffix = ".next.yaml"
 
-// ValidateConfigFlag makes pg_doorman parse the config and exit. Such a run is
-// the same binary as the pooler, so the successor scan has to tell them apart.
-const ValidateConfigFlag = "--test-config"
-
 // NewBinaryConfigTester returns a ConfigTester running `binary <path> --test-config`.
 func NewBinaryConfigTester(binary string) ConfigTester {
 	return func(ctx context.Context, path string) error {
 		ctx, cancel := context.WithTimeout(ctx, binaryTestTimeout)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, binary, path, ValidateConfigFlag).CombinedOutput() //nolint:gosec // fixed binary, path is our candidate file
+		out, err := exec.CommandContext(ctx, binary, path, "--test-config").CombinedOutput() //nolint:gosec // fixed binary, path is our candidate file
 		if err != nil {
 			return fmt.Errorf("pg_doorman --test-config failed: %w: %s", err, out)
 		}
@@ -49,20 +45,19 @@ type DoormanConfig struct {
 }
 
 type GeneralConfig struct {
-	Host            string `yaml:"host"`
-	Port            int    `yaml:"port"`
-	TLSCertificate  string `yaml:"tls_certificate,omitempty"`
-	TLSPrivateKey   string `yaml:"tls_private_key,omitempty"`
-	TLSMode         string `yaml:"tls_mode,omitempty"`
-	PgHBA           string `yaml:"pg_hba,omitempty"`
-	AdminUsername   string `yaml:"admin_username"`
-	AdminPassword   string `yaml:"admin_password"`
-	WorkerThreads   *int   `yaml:"worker_threads,omitempty"`
-	MaxConnections  *int   `yaml:"max_connections,omitempty"`
-	ConnectTimeout  string `yaml:"connect_timeout,omitempty"`
-	IdleTimeout     string `yaml:"idle_timeout,omitempty"`
-	ServerLifetime  string `yaml:"server_lifetime,omitempty"`
-	ShutdownTimeout string `yaml:"shutdown_timeout,omitempty"`
+	Host           string `yaml:"host"`
+	Port           int    `yaml:"port"`
+	TLSCertificate string `yaml:"tls_certificate,omitempty"`
+	TLSPrivateKey  string `yaml:"tls_private_key,omitempty"`
+	TLSMode        string `yaml:"tls_mode,omitempty"`
+	PgHBA          string `yaml:"pg_hba,omitempty"`
+	AdminUsername  string `yaml:"admin_username"`
+	AdminPassword  string `yaml:"admin_password"`
+	WorkerThreads  *int   `yaml:"worker_threads,omitempty"`
+	MaxConnections *int   `yaml:"max_connections,omitempty"`
+	ConnectTimeout string `yaml:"connect_timeout,omitempty"`
+	IdleTimeout    string `yaml:"idle_timeout,omitempty"`
+	ServerLifetime string `yaml:"server_lifetime,omitempty"`
 }
 
 type PoolConfig struct {
@@ -151,10 +146,9 @@ func validateGeneral(g *GeneralConfig) error {
 	}
 
 	durations := map[string]string{
-		"general.connect_timeout":  g.ConnectTimeout,
-		"general.idle_timeout":     g.IdleTimeout,
-		"general.server_lifetime":  g.ServerLifetime,
-		"general.shutdown_timeout": g.ShutdownTimeout,
+		"general.connect_timeout": g.ConnectTimeout,
+		"general.idle_timeout":    g.IdleTimeout,
+		"general.server_lifetime": g.ServerLifetime,
 	}
 	for field, value := range durations {
 		if err := validateDuration(field, value); err != nil {

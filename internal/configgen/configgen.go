@@ -30,17 +30,16 @@ func Generate(spec *v1alpha1.PgDoormanSpec, poolerPort, metricsPort int, passwor
 
 	cfg := wrapper.DoormanConfig{
 		General: wrapper.GeneralConfig{
-			Host:            "0.0.0.0",
-			Port:            poolerPort,
-			PgHBA:           pgHBA,
-			AdminUsername:   applied.General.AdminUsername,
-			AdminPassword:   adminPassword,
-			WorkerThreads:   applied.General.WorkerThreads,
-			MaxConnections:  applied.General.MaxConnections,
-			ConnectTimeout:  applied.General.ConnectTimeout,
-			IdleTimeout:     applied.General.IdleTimeout,
-			ServerLifetime:  applied.General.ServerLifetime,
-			ShutdownTimeout: applied.General.ShutdownTimeout,
+			Host:           "0.0.0.0",
+			Port:           poolerPort,
+			PgHBA:          pgHBA,
+			AdminUsername:  applied.General.AdminUsername,
+			AdminPassword:  adminPassword,
+			WorkerThreads:  applied.General.WorkerThreads,
+			MaxConnections: applied.General.MaxConnections,
+			ConnectTimeout: applied.General.ConnectTimeout,
+			IdleTimeout:    applied.General.IdleTimeout,
+			ServerLifetime: applied.General.ServerLifetime,
 		},
 		Pools: make(map[string]wrapper.PoolConfig, len(applied.Pools)),
 	}

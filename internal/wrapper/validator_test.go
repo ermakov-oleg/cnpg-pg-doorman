@@ -312,7 +312,6 @@ general:
   connect_timeout: "3000"
   idle_timeout: "5m"
   server_lifetime: "1H"
-  shutdown_timeout: "10s"
 pools:
   app:
     server_host: "localhost"

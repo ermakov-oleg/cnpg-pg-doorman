@@ -7,7 +7,7 @@ The plugin image carries the pg_doorman binaries for every supported architectur
 1. The leader-elected plugin controller publishes `binary.json` (per-arch download URL, sha256 digests, and the CA bundle for the delivery endpoint) into the same rendered `<cluster>-doorman-config` Secret used for pooler config.
 2. The wrapper polls the mounted `binary.json`. On a digest change it downloads the binary for its architecture from the plugin's binary delivery endpoint, verifying the sha256.
 3. The downloaded binary is validated against the current config (`pg_doorman --test-config`) before anything is swapped; a rejected config keeps the old binary running.
-4. The wrapper atomically installs the new binary at the runtime path, then sends `SIGUSR2` to pg_doorman. Upstream pg_doorman handles the rest of the handover itself: it validates the new binary, re-executes it as its successor, and migrates idle client connections to it over `SCM_RIGHTS`. The old process drains any in-flight work for up to `shutdown_timeout` and exits; the wrapper adopts the successor pid and keeps supervising it. The pod and its container never restart.
+4. The wrapper installs the new binary at the runtime path and restarts the pg_doorman process. PostgreSQL, the pod and its containers keep running.
 
 ## Requirements
 
@@ -19,16 +19,17 @@ The rendered config Secret is the trust root of this flow: the download URL, the
 
 ## Observability
 
-Wrapper metrics for this flow: `pg_doorman_wrapper_binary_upgrades_total{result}` (handover outcomes) and `pg_doorman_wrapper_binary_stale` (1 while the installed binary does not yet match `binary.json`).
+Wrapper metrics for this flow: `pg_doorman_wrapper_binary_upgrades_total{result}` (installed and rejected binaries) and `pg_doorman_wrapper_binary_stale` (1 while the installed binary does not yet match `binary.json`).
 
 ## Rollback
 
 Turning `inPlaceUpgrades` off stops future upgrades but does not roll back an already-upgraded running binary: that only happens on the next pod or container restart, when the wrapper's startup sync finds no `binary.json` and installs the binary baked into the image instead.
 
-## Client-facing caveats
+## Effect on clients
 
-- The bundled pg_doorman binary is built without the `tls-migration` feature, so TLS client sessions are **not** migrated to the successor: they drain and must reconnect, same as a plain restart.
-- Clients still in a transaction when `shutdown_timeout` elapses are terminated with PostgreSQL error `58006` (`connection_failure`) rather than being migrated. Client libraries and connection pools must handle reconnects on this error — see e.g. [lib/pq#939](https://github.com/lib/pq/issues/939) for a case where a driver did not.
+The restart closes all client connections of the pod at once, also in the middle of a transaction. New connections fail until the process is up again, usually for less than a second. Clients must reconnect and retry the interrupted transaction.
+
+pg_doorman can also hand clients over to a new process on `SIGUSR2`. The plugin does not use it: the released pg_doorman binaries are built without `tls-migration`, so the new process treats a TLS session as plain text and the client hangs. For the same reason, do not run `UPGRADE` in the pg_doorman admin console.
 
 ## Version skew during a plugin rollout
 
