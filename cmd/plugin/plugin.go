@@ -30,6 +30,7 @@ import (
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/binaries"
+	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/config"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/configtest"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/controller"
 	pluginIdentity "github.com/ermakov-oleg/cnpg-pg-doorman/internal/identity"
@@ -182,6 +183,15 @@ func NewCmd() *cobra.Command {
 			TestConfig: testConfig,
 		}).SetupWithManager(mgr); err != nil {
 			slogError(ctx, err, "unable to set up rendered config controller")
+			return err
+		}
+
+		if err := (&controller.PoolerStatusReconciler{
+			Client:   mgr.GetClient(),
+			Recorder: mgr.GetEventRecorderFor("pg-doorman-pooler-status"), //nolint:staticcheck // see above
+			Check:    controller.NewPoolerCheck(config.WrapperHealthPort),
+		}).SetupWithManager(mgr); err != nil {
+			slogError(ctx, err, "unable to set up pooler status controller")
 			return err
 		}
 
