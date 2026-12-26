@@ -3,6 +3,8 @@
 package pooler
 
 import (
+	"os"
+
 	machineryapi "github.com/cloudnative-pg/machinery/pkg/api"
 
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
@@ -44,6 +46,11 @@ AS 'SELECT s.usename, s.passwd FROM pg_catalog.pg_shadow s
 REVOKE ALL ON FUNCTION public.doorman_auth_query(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.doorman_auth_query(TEXT) TO doorman_auth;
 COMMIT;`
+
+// postgresImage is set by the Taskfile. Empty means the default of CNPG.
+func postgresImage() string {
+	return os.Getenv("E2E_POSTGRES_IMAGE")
+}
 
 func newPgDoorman(namespace, name, clusterName string) *pgdoormanv1alpha1.PgDoorman {
 	return &pgdoormanv1alpha1.PgDoorman{
@@ -104,6 +111,7 @@ func newCluster(namespace, name, configName string) *cnpgv1.Cluster {
 			Namespace: namespace,
 		},
 		Spec: cnpgv1.ClusterSpec{
+			ImageName: postgresImage(),
 			Instances: 1,
 			Plugins: []cnpgv1.PluginConfiguration{
 				{
@@ -187,6 +195,7 @@ func newClusterWithoutPlugin(namespace, name string) *cnpgv1.Cluster {
 			Namespace: namespace,
 		},
 		Spec: cnpgv1.ClusterSpec{
+			ImageName: postgresImage(),
 			Instances: 1,
 			Bootstrap: &cnpgv1.BootstrapConfiguration{
 				InitDB: &cnpgv1.BootstrapInitDB{

@@ -12,6 +12,10 @@ on:
         description: "CNPG version, the Taskfile default when empty"
         type: string
         default: ""
+      postgres_version:
+        description: "Tag of ghcr.io/cloudnative-pg/postgresql, the Taskfile default when empty"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -56,11 +60,13 @@ jobs:
         env:
           KUBERNETES_VERSION: ${{ inputs.kubernetes_version }}
           CNPG_VERSION: ${{ inputs.cnpg_version }}
+          POSTGRES_VERSION: ${{ inputs.postgres_version }}
           E2E_LABELS: ${{ matrix.labels }}
         run: |
           args=("E2E_LABELS=$E2E_LABELS")
           [ -z "$KUBERNETES_VERSION" ] || args+=("E2E_KUBERNETES_VERSION=$KUBERNETES_VERSION")
           [ -z "$CNPG_VERSION" ] || args+=("CNPG_VERSION=$CNPG_VERSION")
+          [ -z "$POSTGRES_VERSION" ] || args+=("E2E_POSTGRES_VERSION=$POSTGRES_VERSION")
           task e2e "${args[@]}"
 
       - name: Dump cluster state
@@ -83,5 +89,5 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-diagnostics-${{ matrix.part }}${{ inputs.kubernetes_version && format('-{0}', inputs.kubernetes_version) }}
+          name: e2e-diagnostics-${{ matrix.part }}${{ inputs.kubernetes_version && format('-{0}', inputs.kubernetes_version) }}${{ inputs.postgres_version && format('-pg{0}', inputs.postgres_version) }}
           path: e2e-diagnostics/

@@ -15,6 +15,10 @@ on:
         description: "CNPG version, e.g. 1.31.0"
         required: false
         default: ""
+      postgres_version:
+        description: "Tag of ghcr.io/cloudnative-pg/postgresql, e.g. 18.7-system-trixie"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -22,7 +26,7 @@ permissions:
 jobs:
   minimum:
     name: Minimum versions
-    if: inputs.kubernetes_version == '' && inputs.cnpg_version == ''
+    if: inputs.kubernetes_version == '' && inputs.cnpg_version == '' && inputs.postgres_version == ''
     uses: ./.github/workflows/e2e.yml
     with:
       # Keep in sync with the README prerequisites and kubeVersion of the chart.
@@ -31,16 +35,24 @@ jobs:
 
   current:
     name: Current versions
-    if: inputs.kubernetes_version == '' && inputs.cnpg_version == ''
+    if: inputs.kubernetes_version == '' && inputs.cnpg_version == '' && inputs.postgres_version == ''
     uses: ./.github/workflows/e2e.yml
+
+  postgres-19:
+    name: PostgreSQL 19
+    if: inputs.kubernetes_version == '' && inputs.cnpg_version == '' && inputs.postgres_version == ''
+    uses: ./.github/workflows/e2e.yml
+    with:
+      postgres_version: 19-system-trixie
 
   requested:
     name: Requested versions
-    if: inputs.kubernetes_version != '' || inputs.cnpg_version != ''
+    if: inputs.kubernetes_version != '' || inputs.cnpg_version != '' || inputs.postgres_version != ''
     uses: ./.github/workflows/e2e.yml
     with:
       kubernetes_version: ${{ inputs.kubernetes_version }}
       cnpg_version: ${{ inputs.cnpg_version }}
+      postgres_version: ${{ inputs.postgres_version }}
 
   scan:
     name: Vulnerability Scan
@@ -61,7 +73,7 @@ jobs:
   report:
     name: Report Failure
     runs-on: ubuntu-latest
-    needs: [minimum, current, scan]
+    needs: [minimum, current, postgres-19, scan]
     if: failure() && github.event_name == 'schedule'
     permissions:
       issues: write
