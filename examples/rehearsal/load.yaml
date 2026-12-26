@@ -1,0 +1,140 @@
+# Load generators for docs/rehearsal.md: an idle pod for single measurements,
+# and one Deployment per path, scaled to move traffic between them. Their pods
+# run load.sh in a loop and print one summary line per run.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rehearsal-load
+data:
+  load.sh: |
+    #!/bin/bash
+    # load.sh <seconds> [pgbench options]: one pgbench run, one summary line.
+    # Latencies are in milliseconds. "aborted" counts clients that lost their
+    # connection and "failed" transactions with an error. "connect" is the
+    # time to log in; with -C the latencies include it.
+    seconds=${1:-30}; shift
+    dir=$(mktemp -d) && cd "$dir" || exit 1
+    pgbench -n -b simple-update -c "${CLIENTS:-20}" -j 4 -T "$seconds" \
+      -l --log-prefix=tx "$@" >out 2>err
+    status=$?
+    awk '$3 ~ /^[0-9]+$/ {print $3}' tx.* 2>/dev/null | sort -n | awk \
+      -v host="$PGHOST" -v status="$status" -v seconds="$seconds" \
+      -v aborted="$(grep aborted err | grep -oE 'client [0-9]+' | sort -u | wc -l)" \
+      -v failed="$(awk -F': ' '/^number of failed transactions/ {print $2 + 0}' out)" \
+      -v connect="$(awk -F' = ' '/^(initial|average) connection time/ {print $2 + 0}' out)" '
+      {t[NR] = $1 / 1000}
+      function p(q,  i) {i = int(NR * q + 0.999999); return NR ? t[i < 1 ? 1 : i] : 0}
+      END {printf "host=%s status=%d transactions=%d tps=%.0f p50=%.2f p95=%.2f p99=%.2f max=%.2f failed=%d aborted=%d connect=%.2f\n",
+        host, status, NR, NR / seconds, p(0.5), p(0.95), p(0.99), p(1), failed, aborted, connect}'
+    [ "$status" = 0 ] || head -3 err
+    rm -r "$dir"
+    exit "$status"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rehearsal-load-env
+data:
+  PGUSER: app
+  PGDATABASE: app
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /ca/ca.crt
+  PGCONNECT_TIMEOUT: "5"
+  CLIENTS: "20" # per pod
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: load-client
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: load
+      image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+      command: [sleep, infinity]
+      envFrom:
+        - configMapRef: {name: rehearsal-load-env}
+      env:
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef: {name: rehearsal-app, key: password}
+      volumeMounts:
+        - {name: load, mountPath: /load}
+        - {name: ca, mountPath: /ca}
+  volumes:
+    - name: load
+      configMap: {name: rehearsal-load}
+    - name: ca
+      secret:
+        secretName: rehearsal-ca
+        items: [{key: ca.crt, path: ca.crt}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-direct
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: load-direct}
+  template:
+    metadata:
+      labels: {app: load-direct}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: load
+          image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+          command: [bash, -c, "while :; do bash /load/load.sh 10 || sleep 1; done"]
+          envFrom:
+            - configMapRef: {name: rehearsal-load-env}
+          env:
+            - {name: PGHOST, value: rehearsal-rw}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: rehearsal-app, key: password}
+          volumeMounts:
+            - {name: load, mountPath: /load}
+            - {name: ca, mountPath: /ca}
+      volumes:
+        - name: load
+          configMap: {name: rehearsal-load}
+        - name: ca
+          secret:
+            secretName: rehearsal-ca
+            items: [{key: ca.crt, path: ca.crt}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-pooler
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: load-pooler}
+  template:
+    metadata:
+      labels: {app: load-pooler}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: load
+          image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+          command: [bash, -c, "while :; do bash /load/load.sh 10 || sleep 1; done"]
+          envFrom:
+            - configMapRef: {name: rehearsal-load-env}
+          env:
+            - {name: PGHOST, value: rehearsal-doorman-rw}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: rehearsal-app, key: password}
+          volumeMounts:
+            - {name: load, mountPath: /load}
+            - {name: ca, mountPath: /ca}
+      volumes:
+        - name: load
+          configMap: {name: rehearsal-load}
+        - name: ca
+          secret:
+            secretName: rehearsal-ca
+            items: [{key: ca.crt, path: ca.crt}]

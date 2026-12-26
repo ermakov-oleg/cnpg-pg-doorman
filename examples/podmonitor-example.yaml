@@ -1,4 +1,4 @@
-# Scrapes pg_doorman metrics from every PostgreSQL pod of the cluster.
+# Scrapes pg_doorman and wrapper metrics from every PostgreSQL pod of the cluster.
 # Requires the Prometheus Operator (PodMonitor CRD).
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
@@ -10,3 +10,4 @@ spec:
       cnpg.io/cluster: my-cluster
   podMetricsEndpoints:
     - port: pgd-metrics
+    - port: pgd-wrapper

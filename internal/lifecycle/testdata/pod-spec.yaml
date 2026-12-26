@@ -27,6 +27,9 @@ initContainers:
   - containerPort: 9127
     name: pgd-metrics
     protocol: TCP
+  - containerPort: 8081
+    name: pgd-wrapper
+    protocol: TCP
   resources: {}
   restartPolicy: Always
   securityContext:
