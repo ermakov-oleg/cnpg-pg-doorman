@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.5.0](https://github.com/ermakov-oleg/cnpg-pg-doorman/compare/v0.4.1...v0.5.0) (2026-12-26)
+
+
+### Features
+
+* choose the sidecar image per cluster ([9950100](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/9950100a8f39fb7b626208f62430abab98db458a))
+* generate auth_query password Secret when passwordSecretRef is omitted ([b65b522](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/b65b52257a95e7ab5a963c83ae950f4f1f7a1c92))
+* generate auth_query password Secret when passwordSecretRef is omitted ([c9541db](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/c9541db49d151e33d5e99ffb0003b1a34f5094e8))
+* let CNPG manage the pooler Service ([4e2a50f](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/4e2a50fd4212ad61b3e0ec2a04c7ae628afdf48b))
+* make required TLS for pooler clients opt-in ([31953f3](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/31953f37b08da63f26e0275115386163bd9e5008))
+* report poolers that do not accept connections ([273ebbc](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/273ebbc816fb3e1f116fdfebbabd1037f1986dcb))
+* report poolers that do not accept connections ([e7bcb31](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/e7bcb31183433702619b8a75cf337c16e94407e3))
+* require client TLS and expose access rules ([ffefa88](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/ffefa88e64fd008c5b7e6624582dd837271d51b4))
+* size maxConnections for the default memory limit, document sidecar stops ([b2efcb5](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/b2efcb575009750fb20466c1a3a8305322add869))
+* size the sidecar memory from measurements ([a73d756](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/a73d7564b584e589d86cc4e069e1a13c953a457c))
+* test configs with pg_doorman before they reach the pods ([b18aeb0](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/b18aeb0862c0d0e5c40602fffe0b89f67e6a2fc3))
+* test configs with pg_doorman before they reach the pods ([4f5f91d](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/4f5f91d06f384acec4e5ee8a38846ddba8dc75de))
+* upgrade the sidecar separately from the plugin ([ee33505](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/ee3350556cc797cc70f5187a4caa97b5e708ee56))
+
+
+### Bug Fixes
+
+* align Helm chart RBAC and roll the plugin on sidecar image changes ([24cc8dd](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/24cc8dd05c44b82937432aecc7607b09c7ce9e0f))
+* apply certificate rotation and converge after a failed reload ([f4b44ac](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/f4b44ac93fd1d0dc9b54884977205d0958bb1afc))
+* apply certificate rotation and converge after a failed reload ([0ba8319](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/0ba831989387050b9bf348f1600f179a1052a74c))
+* create the auth function without dollar quoting ([a7db1e6](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/a7db1e60c1b0dde9b2f5ea031e04e469adb1a63e))
+* **deps:** update Go modules ([65ef750](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/65ef7502585707bca58d125636fcec9612082ad0))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.40.4 ([8e24d9b](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/8e24d9b8102389d6addaea336f898a18d668aab5))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.40.4 ([9059d8e](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/9059d8e6ebb23cbec71dd64855b3ebaff0b2eccf))
+* drop client sessions after an early demotion, test failover through the Service ([2ac6e1b](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/2ac6e1b2e7dbdc6d127cb0100ffdd1ce2a160133))
+* expand name lists in pgHBA rules ([0494f69](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/0494f693b6426fee02898da89012a2377bb0aa08))
+* follow plugin removal and auth role changes ([ab9ea21](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/ab9ea21266c8d03987fac206a785cf1cc05affe8))
+* follow plugin removal and auth role changes ([7fb224d](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/7fb224df013325a3f9e450d64f3941334c342401))
+* keep PostgreSQL startable without the pooler config ([4dd574d](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/4dd574d34d4cd9824f543e6dac5a1b118df4954a))
+* keep PostgreSQL startable without the pooler config ([592c383](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/592c38351e267d0b4c90a61509676d595eeca135))
+* let md5 rules in pgHBA accept SCRAM passwords ([2797b1d](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/2797b1d01b6fa4f3a70510da49c139dd7d2e63f9))
+* restart pg_doorman on an in-place upgrade instead of a handover ([ea99d33](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/ea99d336f39258c7b72c2a534584f70d780650bf))
+* restart pg_doorman on an in-place upgrade instead of a handover ([21650e6](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/21650e672477ab4f97ae673c379522100b6c49a5))
+* restrict doorman_auth_query and support CNPG 1.31 ([46b3e4a](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/46b3e4adfc52322ba365d2fb7e6a813dc835774a))
+* working directory of the sidecar for in-place upgrades ([f87e173](https://github.com/ermakov-oleg/cnpg-pg-doorman/commit/f87e173fcc5f5a0dd52d5e15d78575893ad8dadd))
+
 ## [0.4.1](https://github.com/ermakov-oleg/cnpg-pg-doorman/compare/v0.4.0...v0.4.1) (2026-08-21)
 
 
