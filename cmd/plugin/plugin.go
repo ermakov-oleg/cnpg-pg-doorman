@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	goruntime "runtime"
 
 	cnpgv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	"github.com/cloudnative-pg/cnpg-i-machinery/pkg/pluginhelper/http"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/ermakov-oleg/cnpg-pg-doorman/api/v1alpha1"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/binaries"
+	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/configtest"
 	"github.com/ermakov-oleg/cnpg-pg-doorman/internal/controller"
 	pluginIdentity "github.com/ermakov-oleg/cnpg-pg-doorman/internal/identity"
 	pluginLifecycle "github.com/ermakov-oleg/cnpg-pg-doorman/internal/lifecycle"
@@ -160,13 +163,23 @@ func NewCmd() *cobra.Command {
 			return err
 		}
 
+		testConfig, err := newConfigTest(filepath.Join(binaries.DefaultDir, goruntime.GOARCH, "pg_doorman"))
+		if err != nil {
+			logger.Error(err, "unable to set up the config test")
+			return err
+		}
+		if testConfig == nil {
+			logger.Info("the image has no pg_doorman binary: configs are not tested before they are rendered")
+		}
+
 		if err := (&controller.RenderedConfigReconciler{
 			Client: mgr.GetClient(),
 			// Migrating to GetEventRecorder means switching the whole event
 			// path to events.EventRecorder (different Eventf contract) —
 			// tracked separately; controller-runtime itself nolints this.
-			Recorder: mgr.GetEventRecorderFor("pg-doorman-render"), //nolint:staticcheck
-			Binary:   binarySpec,
+			Recorder:   mgr.GetEventRecorderFor("pg-doorman-render"), //nolint:staticcheck
+			Binary:     binarySpec,
+			TestConfig: testConfig,
 		}).SetupWithManager(mgr); err != nil {
 			slogError(ctx, err, "unable to set up rendered config controller")
 			return err
@@ -210,6 +223,22 @@ func NewCmd() *cobra.Command {
 	}
 
 	return cmd
+}
+
+// newConfigTest returns nil when the binary does not exist, e.g. in ad-hoc dev
+// builds.
+func newConfigTest(binary string) (func(context.Context, []byte) error, error) {
+	if _, err := os.Stat(binary); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	tester, err := configtest.New(binary)
+	if err != nil {
+		return nil, err
+	}
+	return tester.Test, nil
 }
 
 // loadBinarySpec assembles the desired-binary contract published to wrappers.

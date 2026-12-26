@@ -1,8 +1,11 @@
 package wrapper
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -393,5 +396,38 @@ func TestAtomicWriteMode(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("config file mode = %o, want 600 (plaintext passwords inside)", info.Mode().Perm())
+	}
+}
+
+func TestBinaryConfigTesterHidesTheConfig(t *testing.T) {
+	const secret = `s3cr\"et`
+	tests := map[string]struct{ output, want string }{
+		"type error": {
+			`TomlError { message: "expected u32", raw: Some("password = \"` + secret + `\"\n"), keys: ["pool_size"] }`,
+			`TomlError { message: "expected u32", keys: ["pool_size"] }`,
+		},
+		"unknown format": {
+			`TomlError { raw: Some(password = ` + secret + `) }`,
+			"the error contains the config and is not shown",
+		},
+		"plain": {"pool_mode is wrong", "pool_mode is wrong"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			output := filepath.Join(dir, "output")
+			if err := os.WriteFile(output, []byte(tt.output), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			binary := writeScript(t, dir, "#!/bin/sh\ncat "+output+"\nexit 78\n")
+
+			err := NewBinaryConfigTester(binary)(context.Background(), "config.yaml")
+			if !errors.Is(err, ErrConfigRejected) {
+				t.Fatalf("err = %v, want ErrConfigRejected", err)
+			}
+			if got := strings.TrimPrefix(err.Error(), ErrConfigRejected.Error()+": "); got != tt.want {
+				t.Errorf("message = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

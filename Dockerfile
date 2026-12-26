@@ -26,8 +26,11 @@ RUN if [ -n "$E2E_BINARY_MARKER" ]; then \
       printf '%s' "$E2E_BINARY_MARKER" >> /binaries/arm64/pg_doorman; \
     fi
 
-FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+# Not the static image: the plugin runs pg_doorman to test configs, and that
+# needs glibc.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=builder /plugin /plugin
 COPY --from=binaries /binaries /binaries
+WORKDIR /
 USER 10001:10001
 ENTRYPOINT ["/plugin"]
