@@ -11,8 +11,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /plugi
 
 # pg_doorman for in-place upgrade delivery: both architectures, because a
 # pooler pod may run on a different arch than the plugin pod serving it.
-FROM --platform=linux/amd64 ghcr.io/ozontech/pg_doorman:v3.11.0@sha256:b4c32c60e4267bbfe5ddd138c53a16e9f2e143fc64d7b3fae879b711d0db8578 AS doorman-amd64
-FROM --platform=linux/arm64 ghcr.io/ozontech/pg_doorman:v3.11.0@sha256:b4c32c60e4267bbfe5ddd138c53a16e9f2e143fc64d7b3fae879b711d0db8578 AS doorman-arm64
+FROM --platform=linux/amd64 ghcr.io/ozontech/pg_doorman:v3.12.0@sha256:8f19df708838399208fdb4e09242c0e1f95541f2038b29604423899fb1fe9cf3 AS doorman-amd64
+FROM --platform=linux/arm64 ghcr.io/ozontech/pg_doorman:v3.12.0@sha256:8f19df708838399208fdb4e09242c0e1f95541f2038b29604423899fb1fe9cf3 AS doorman-arm64
 
 FROM --platform=$BUILDPLATFORM golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS binaries
 # E2E_BINARY_MARKER appends bytes to produce a content-distinct binary of the
