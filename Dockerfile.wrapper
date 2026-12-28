@@ -10,7 +10,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /doorman-wrapper ./cmd/wrapper/
 
-FROM ghcr.io/ozontech/pg_doorman:v3.12.0@sha256:8f19df708838399208fdb4e09242c0e1f95541f2038b29604423899fb1fe9cf3 AS doorman
+FROM ghcr.io/ozontech/pg_doorman:v3.13.0@sha256:a89c185bd30bc04a25f10179e3975b75394aa1f2ede17b84a553893bd7f6276a AS doorman
 
 # Final image: only the pg_doorman binary, the libraries it needs (glibc,
 # OpenSSL) and a busybox shell for debugging. The pg_doorman image also brings
